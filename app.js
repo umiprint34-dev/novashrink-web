@@ -1,10 +1,10 @@
 import {auditContainer} from './frame-audit.js';
 'use strict';
-// NovaShrink Lab 0.8.2 — browser-native codec laboratory, NOT a neural codec.
+// NovaShrink Lab 0.8.3 — browser-native codec laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 const source = $('sourceVideo');
 let inputFile=null,inputURL=null,resultURL=null,reportURL=null,working=false,aborted=false;
-let activeRecorder=null, sourceAudit=null;
+let activeRecorder=null, sourceAudit=null, loadSequence=0;
 window.NovaShrinkVideo={blob:null,name:null};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=n=>{let u=0;while(n>=1024&&u<3){n/=1024;u++;}return `${n.toFixed(u?2:0)} ${['B','KiB','MiB','GiB'][u]}`;};
@@ -35,29 +35,73 @@ function eventWait(el,ev,ms=15000){return new Promise((resolve,reject)=>{
  function ok(){finish();}function bad(){finish(new Error('No se pudo decodificar el video'));}
  el.addEventListener(ev,ok);el.addEventListener('error',bad);
  });}
-function clearInput(){if(working)return;clearOutput();if(inputURL)URL.revokeObjectURL(inputURL);inputURL=null;inputFile=null;sourceAudit=null;$('fileInput').value='';source.pause();source.removeAttribute('src');source.load();visible('dropzone');visible('fileInfo',false);visible('sourceVideo',false);visible('errorBox',false);$('startButton').disabled=true;}
-async function loadFile(f){if(!f||working)return;clearInput();inputFile=f;inputURL=URL.createObjectURL(f);source.src=inputURL;source.muted=true;source.controls=true;visible('dropzone',false);visible('fileInfo');visible('sourceVideo');$('fileName').textContent=f.name;$('fileMeta').textContent='Leyendo metadatos…';try{
- if(source.readyState<1)await eventWait(source,'loadedmetadata');if(!Number.isFinite(source.duration)||source.duration<=0)throw Error('El archivo no declara una duración válida.');
- $('fileMeta').textContent=`${fmt(f.size)} · ${source.duration.toFixed(2)} s · ${source.videoWidth}×${source.videoHeight}`;
- sourceAudit=await auditContainer(f); $('fileMeta').textContent += sourceAudit.videoFrames!=null ? ` · ${sourceAudit.videoFrames} cuadros` : ' · conteo no disponible';
- if(typeof source.captureStream!=='function')throw Error('Este navegador no permite capturar video con audio. Usá Chrome/Edge en computadora.');
- $('startButton').disabled=!supported.length;
- }catch(e){failure(e.message);$('startButton').disabled=true;}}
-// El selector funciona de manera nativa mediante <label for="fileInput">.
-// No utilizamos llamadas programáticas a input.click(), que pueden ser bloqueadas.
+// A fresh media element avoids stale metadata after repeated uploads or tabs.
+function releaseInput({resetPicker=true}={}){
+ loadSequence++;
+ if(inputURL){URL.revokeObjectURL(inputURL);inputURL=null;}
+ inputFile=null;sourceAudit=null;
+ try{source.pause();source.removeAttribute('src');source.load();}catch(_){}
+ if(resetPicker)$('fileInput').value='';
+ $('startButton').disabled=true;
+}
+function clearInput(){
+ if(working){failure('Hay una compresión activa en esta pestaña. Cancelala antes de cargar otro archivo.');return;}
+ releaseInput();clearOutput();visible('dropzone');visible('fileInfo',false);visible('sourceVideo',false);visible('errorBox',false);
+ $('fileMeta').textContent='';
+}
+async function loadFile(f){
+ if(!f)return;
+ if(working){failure('Esta pestaña está comprimiendo. Cancelá primero la tarea o usá una pestaña libre.');return;}
+ // We preserve the chosen File object and do not reset the picker from its change event.
+ releaseInput({resetPicker:false});clearOutput();visible('errorBox',false);
+ const token=loadSequence;
+ inputFile=f;
+ inputURL=URL.createObjectURL(f);
+ $('fileName').textContent=f.name;
+ $('fileMeta').textContent=`Archivo seleccionado: ${fmt(f.size)}. Leyendo metadatos…`;
+ visible('dropzone',false);visible('fileInfo');visible('sourceVideo');
+ source.preload='metadata';source.muted=true;source.controls=true;
+ try{
+   // Register listeners before beginning a new load to avoid missing the event.
+   const metadata=eventWait(source,'loadedmetadata',20000);
+   source.src=inputURL;source.load();
+   await metadata;
+   if(token!==loadSequence)return;
+   if(!Number.isFinite(source.duration)||source.duration<=0)throw Error('El video no declara una duración válida. Probá con MP4 o WebM compatible.');
+   $('fileMeta').textContent=`${fmt(f.size)} · ${source.duration.toFixed(2)} s · ${source.videoWidth}×${source.videoHeight}`;
+   // Container audit must not permanently block file selection; report failure explicitly.
+   try{
+     sourceAudit=await auditContainer(f);
+     if(token!==loadSequence)return;
+     $('fileMeta').textContent+= sourceAudit.videoFrames!=null?` · ${sourceAudit.videoFrames} cuadros`:' · conteo no disponible';
+   }catch(err){if(token!==loadSequence)return;sourceAudit=null;throw Error('No se pudo auditar el archivo: '+(err.message||String(err)));}
+   if(typeof source.captureStream!=='function')throw Error('Este navegador no permite capturar este video. Usá Chrome/Edge de escritorio.');
+   $('startButton').disabled=!supported.length;
+   $('fileMeta').textContent+=' · listo para comprimir';
+ }catch(err){if(token!==loadSequence)return;failure('No se pudo cargar el video: '+(err.message||String(err)));$('startButton').disabled=true;}
+}
+// Native file input: use the selection BEFORE any reset. Drop and select share this handler.
 $('fileInput').addEventListener('change',e=>{
- const selected=e.currentTarget.files && e.currentTarget.files[0];
- if(selected)loadFile(selected);
+ const selected=e.currentTarget.files?.[0];
+ if(selected)void loadFile(selected);
 });
 for(const kind of ['dragenter','dragover','dragleave','drop'])$('dropzone').addEventListener(kind,e=>{
  e.preventDefault();
  $('dropzone').classList.toggle('drag',kind==='dragenter'||kind==='dragover');
  if(kind==='drop'){
-  const selected=e.dataTransfer?.files?.[0];
-  if(selected)loadFile(selected);
+   const selected=e.dataTransfer?.files?.[0];
+   if(selected)void loadFile(selected);
  }
 });
 $('clearButton').addEventListener('click',clearInput);
+$('resetUploader').addEventListener('click',()=>{
+ if(working){failure('Para reiniciar, cancelá primero la compresión en curso.');return;}
+ clearInput();
+ $('uploadHealth').textContent='Selector reiniciado. Elegí un video para continuar.';
+});
+window.addEventListener('error',e=>{
+ if(!working && !inputFile)$('uploadHealth').textContent='Error de interfaz detectado: '+e.message;
+});
 $('cancelButton').addEventListener('click',()=>{aborted=true;source.pause();$('cancelButton').disabled=true;progress(0,'Cancelando…');});
 function targetRate(scale=1){const pixels=source.videoWidth*source.videoHeight;const base={small:.048,balanced:.085,quality:.145}[$('modeSelect').value]||.085;
  return Math.max(150000,Math.min(14000000,Math.round(pixels*25*base*scale)));}

@@ -1,16 +1,21 @@
-# NovaShrink Web 0.8.2 — Corrección de carga de videos
+# NovaShrink Lab 0.8.3 — recuperación de carga
 
-Versión basada en NovaShrink 0.8.1. Soluciona un punto frágil de la interfaz reemplazando la activación del selector por JavaScript por un `<label for="fileInput">` nativo. Además expone un control de archivos alternativo, visible en la zona de carga.
+Esta edición modifica exclusivamente la carga de archivos; mantiene el motor de compresión 0.8.1, el auditor y Zstandard.
 
-## Actualización en GitHub Pages
-Reemplazá los archivos del repositorio por los de este ZIP (`index.html`, `app.js`, `styles.css`, `frame-audit.js`, `zstd.js`, `.nojekyll`). Después recargá la página forzando la actualización con Ctrl+F5.
+Cambios:
+- El selector nativo no se vacía desde el evento `change`.
+- Los eventos de metadatos se registran antes de cargar el archivo.
+- Se evita aceptar respuestas atrasadas de cargas anteriores.
+- Mensajes de error de lectura y auditoría; botón **Reiniciar selector**.
+- Versionado de archivos JS para evitar caché antigua de GitHub Pages.
 
-## Prueba
-1. Hacé clic en **Seleccionar video**; debe abrir el selector de Windows.
-2. Si no se abre, probá **Selector alternativo de archivos** dentro del mismo recuadro.
-3. Elegí un MP4. La página debería mostrar el nombre y los metadatos.
-4. Probá arrastrar el archivo como alternativa.
+## Publicar
+Subir el contenido de esta carpeta a la raíz de `novashrink-web` en GitHub y reemplazar los archivos anteriores. Abrir con Ctrl+F5 o una ventana privada.
 
-Si aparece un mensaje de error después de seleccionar el archivo, se trata de la carga/decodificación, no del botón selector. Compartí el mensaje exacto.
+## Pruebas recomendadas
+1. Cerrar todas las pestañas de NovaShrink que estén procesando.
+2. Abrir una ventana privada y probar un MP4 corto usando el selector nativo.
+3. Comprimir y descargar. Probar un segundo video en esa misma pestaña.
+4. Comprobar que aparecen duración y cuadros. No procesar dos videos simultáneamente hasta validar memoria/estabilidad.
 
-El motor de compresión, la auditoría y Zstandard se conservaron sin cambios funcionales. Revisión estática y validación de sintaxis; todavía requiere prueba real en Windows/Chrome.
+No se ha verificado una codificación completa en navegador desde este entorno. En caso de error, consultar la consola (F12) y el mensaje de la aplicación.
