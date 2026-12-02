@@ -1,5 +1,5 @@
-import {checkWebCodecs,compressWebCodecs} from './webcodecs-engine.js';
-import {probeMp4Offline,compressMp4Offline} from './offline-engine.js';
+import {checkWebCodecs,compressWebCodecs} from './webcodecs-engine.js?v=0911';
+import {probeMp4Offline,compressMp4Offline} from './offline-engine.js?v=0911';
 import {auditWebmProgressive} from './webm-audit.js';
 // Auditoria integrada para evitar fallos al importar un segundo modulo.
 // NovaShrink 0.7 — static container frame audit (no external dependencies).
@@ -26,7 +26,7 @@ function webmInfo(d){let count=0,hasVideo=false,hasAudio=false,videoTrack=1;cons
 async function auditContainer(blob){const bytes=new Uint8Array(await blob.arrayBuffer());const mp4=mp4Info(bytes);if(mp4?.videoFrames!=null)return mp4;return webmInfo(bytes)||{format:'unknown',videoFrames:null,audioPresent:null};}
 
 'use strict';
-// NovaShrink Lab 0.9.1 — controlled-timestamp WebCodecs laboratory, NOT a neural codec.
+// NovaShrink Lab 0.9.1.1 — controlled-timestamp WebCodecs laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 window.__novaAppBooted = true;
 window.dispatchEvent(new Event('novashrink:booted'));
@@ -277,7 +277,7 @@ async function scoreAndRecord(candidate,index,total,results,clip=null){
 function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null,telemetry:r.telemetry??null};}
 function showAttempts(results){$('benchmarkRows').replaceChildren();results.forEach(addRow);visible('resultBox',true);}
 function writeAttemptReport(mode,threshold,results,pilots,winner=null){
- saveReport({app:'NovaShrink Lab',version:'0.9.1',engine:$('engineSelect').value,mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR son muestrales. Los MP4 H.264/AAC compatibles se procesan por muestras con VideoDecoder y AudioDecoder, sin reproducción en tiempo real. Otros formatos emplean el motor 0.9 con límites de memoria.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
+ saveReport({app:'NovaShrink Lab',version:'0.9.1.1',engine:$('engineSelect').value,mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR son muestrales. Los MP4 H.264/AAC compatibles se procesan por muestras con VideoDecoder y AudioDecoder, sin reproducción en tiempo real. Otros formatos emplean el motor 0.9 con límites de memoria.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
 }
 async function run(){
  if(working||!inputFile)return;

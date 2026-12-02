@@ -1,3 +1,7 @@
+## NovaShrink 0.9.1.1 — Corrección de AudioDecoder (experimental)
+
+Corrige el error `AudioDecoderConfig: numberOfChannels is undefined` en MP4 H.264/AAC al leer número de canales y frecuencia del AudioSampleEntry y pasarlos en `isConfigSupported` y `configure`. Conserva las limitaciones y el estado experimental de 0.9.1. **No se ha verificado aún una compresión completa en Chrome**.
+
 # NovaShrink Web — 0.9.1 (experimental)
 
 Aplicación web para comprimir videos **localmente** en Chrome/Edge con WebCodecs. Los videos no se envían a GitHub ni a servidores de procesamiento.

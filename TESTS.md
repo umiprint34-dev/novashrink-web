@@ -1,3 +1,9 @@
+## Validación adicional v0.9.1.1
+
+- Verificar presencia de `numberOfChannels` y `sampleRate` al configurar y consultar soporte de AudioDecoder.
+- Probar MP4 con audio mono y estéreo.
+- Probar la exportación real completa en Chrome (pendiente).
+
 # NovaShrink 0.9.1 — Lista de pruebas pendientes
 
 - [x] Sintaxis de todos los módulos JS.

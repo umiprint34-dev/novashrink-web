@@ -23,10 +23,17 @@ function codecData(a,stbl,kind){const stsd=child(a,stbl,'stsd');if(!stsd)throw E
   const hex=n=>n.toString(16).padStart(2,'0');return {codec:`avc1.${hex(bytes[1])}${hex(bytes[2])}${hex(bytes[3])}`,description:bytes};
  }
  if(entry.type!=='mp4a')throw Error('Solo audio AAC en MP4 se admite en esta edición.');
+ // ISO BMFF AudioSampleEntry: channelcount at byte 16, samplerate 16.16 at byte 24.
+ // These are required AudioDecoderConfig members; do not guess stereo or 48 kHz.
+ if(entry.body+28>entry.end)throw Error('MP4: AudioSampleEntry incompleto.');
+ const numberOfChannels=u16(a,entry.body+16);
+ const sampleRate=u32(a,entry.body+24)/65536;
+ if(numberOfChannels<1||numberOfChannels>8||!Number.isInteger(sampleRate)||sampleRate<8000||sampleRate>192000)
+  throw Error('MP4: canales o frecuencia de audio inválidos en mp4a.');
  const nested=boxes(a,entry.body+28,entry.end);const esds=nested.find(x=>x.type==='esds');if(!esds)throw Error('MP4: sin descripción AAC esds.');let p=fullBox(a,esds).start;const end=esds.end;let desc=null;
  // ES descriptor is TLV; find DecoderSpecificInfo (tag 0x05) and parse expandable length.
  while(p<end){if(a[p++]!==0x05)continue;let size=0,k=0;for(;k<4;k++){const b=a[p++];size=(size<<7)|(b&127);if(!(b&128))break;}if(size>=2&&p+size<=end){desc=a.slice(p,p+size);break;}}
- if(!desc)throw Error('MP4: no se encontró AudioSpecificConfig de AAC.');return {codec:'mp4a.40.2',description:desc};
+ if(!desc)throw Error('MP4: no se encontró AudioSpecificConfig de AAC.');return {codec:'mp4a.40.2',description:desc,numberOfChannels,sampleRate};
 }
 function trackInfo(a,trak){const mdia=child(a,trak,'mdia'),hdlr=mdia&&child(a,mdia,'hdlr'),mdhd=mdia&&child(a,mdia,'mdhd');if(!hdlr||!mdhd)return null;const handler=text(a,hdlr.body+8,4);const kind=handler==='vide'?'video':handler==='soun'?'audio':null;if(!kind)return null;
  const info=fullBox(a,mdhd),p=info.start+(info.version===1?16:8),timescale=u32(a,p),duration=info.version===1?u64(a,p+4):u32(a,p+4);

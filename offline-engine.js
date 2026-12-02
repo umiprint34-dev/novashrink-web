@@ -1,7 +1,7 @@
-// NovaShrink Lab 0.9.1 — progressive MP4 extraction and WebCodecs backpressure.
+// NovaShrink Lab 0.9.1.1 — progressive MP4 extraction and WebCodecs backpressure.
 // No captureStream, no video playback and no whole-input-file decoding.
-import {openMp4,readSample} from './mp4-demux.js';
-import {muxWebM} from './webm-writer.js';
+import {openMp4,readSample} from './mp4-demux.js?v=0911';
+import {muxWebM} from './webm-writer.js?v=0911';
 const MICROS=1000000;
 const aborted=signal=>{if(signal?.aborted)throw Error('Proceso cancelado.');};
 const fmt=e=>String(e?.message||e);
@@ -12,7 +12,7 @@ export async function probeMp4Offline(file){
  const mp4=await openMp4(file);
  for(const [kind,track,klass] of [['video',mp4.video,VideoDecoder],['audio',mp4.audio,AudioDecoder]]){
   if(typeof klass==='undefined')throw Error('El navegador no dispone de '+kind+'Decoder.');
-  const conf={codec:track.codec,description:track.description};const probe=await klass.isConfigSupported(conf);
+  const conf={codec:track.codec,description:track.description,...(kind==='audio'?{sampleRate:track.sampleRate,numberOfChannels:track.numberOfChannels}:{})};const probe=await klass.isConfigSupported(conf);
   if(!probe.supported)throw Error('El decodificador no admite '+track.codec+'.');
  }
  return mp4;
@@ -84,7 +84,7 @@ export async function compressMp4Offline({file,width,height,duration,expectedFra
   let channels=2;const {receive,finish}=audioFeed({encoder:audioEncoder,packets,signal});
   const decoder=new AudioDecoder({output:receive,error:e=>{audioError=e;}});
   try{
-   decoder.configure({codec:srcAudio.codec,description:srcAudio.description});
+   decoder.configure({codec:srcAudio.codec,description:srcAudio.description,sampleRate:srcAudio.sampleRate,numberOfChannels:srcAudio.numberOfChannels});
    for(let i=0;i<srcAudio.sizes.length;i++){
     aborted(signal);if(audioError)throw audioError;
     const data=await readSample(file,srcAudio,i);
