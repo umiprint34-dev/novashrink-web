@@ -1,21 +1,17 @@
-# NovaShrink Lab 0.8.3 — recuperación de carga
+# NovaShrink Lab 0.8.4 — Corrección de arranque y selección
 
-Esta edición modifica exclusivamente la carga de archivos; mantiene el motor de compresión 0.8.1, el auditor y Zstandard.
+## Error corregido
+La versión 0.8.3 tenía dos `else` consecutivos en el bloque final de `run()` de `app.js`. El navegador rechazaba el archivo completo con `SyntaxError: Unexpected token else`, por eso el selector nativo mostraba el nombre de un archivo, pero JavaScript no lo registraba y el botón de inicio seguía deshabilitado.
 
-Cambios:
-- El selector nativo no se vacía desde el evento `change`.
-- Los eventos de metadatos se registran antes de cargar el archivo.
-- Se evita aceptar respuestas atrasadas de cargas anteriores.
-- Mensajes de error de lectura y auditoría; botón **Reiniciar selector**.
-- Versionado de archivos JS para evitar caché antigua de GitHub Pages.
+Esta versión reemplaza esos `else` por un bloque válido, integra `frame-audit.js` en `app.js` para evitar un fallo adicional de carga de módulos y agrega diagnóstico visible de arranque. El motor de compresión se conserva.
 
-## Publicar
-Subir el contenido de esta carpeta a la raíz de `novashrink-web` en GitHub y reemplazar los archivos anteriores. Abrir con Ctrl+F5 o una ventana privada.
+## Actualizar GitHub Pages
+1. Descomprimí el ZIP.
+2. Subí el contenido a la raíz del repositorio `novashrink-web`, reemplazando archivos anteriores. **No subas el ZIP** como único archivo.
+3. Conservá `index.html`, `app.js`, `styles.css`, `zstd.js`, `.nojekyll`. `frame-audit.js` se incluye para compatibilidad, pero ya no se importa desde `app.js`.
+4. Al publicar, abrí la página y recargala con Ctrl+F5. Debajo del selector debe figurar el mensaje de selección y luego los metadatos.
 
-## Pruebas recomendadas
-1. Cerrar todas las pestañas de NovaShrink que estén procesando.
-2. Abrir una ventana privada y probar un MP4 corto usando el selector nativo.
-3. Comprimir y descargar. Probar un segundo video en esa misma pestaña.
-4. Comprobar que aparecen duración y cuadros. No procesar dos videos simultáneamente hasta validar memoria/estabilidad.
+## Validación
+`node --check` superado para `app.js` y `zstd.js`, ZIP verificado. No se ejecutó una prueba integral en navegador porque el acceso a páginas locales está restringido en este entorno.
 
-No se ha verificado una codificación completa en navegador desde este entorno. En caso de error, consultar la consola (F12) y el mensaje de la aplicación.
+Procesá un video a la vez: el modo inteligente puede usar recursos importantes.
