@@ -1,46 +1,43 @@
-# NovaShrink Web v0.3
+# NovaShrink Web 0.4 — corrección de integridad audiovisual
 
-Prototipo **funcional**, de código fuente abierto para desplegar como página estática. Comprime videos localmente mediante `HTMLVideoElement`, `Canvas.captureStream()` y `MediaRecorder`, sin subir los archivos a ningún servidor y sin librerías externas.
+Aplicación estática gratuita para GitHub Pages. Los archivos se procesan **localmente** en el navegador. No utiliza IA ni un códec neuronal y no demuestra superar AV1.
+
+## Cambios frente a 0.3
+
+- Eliminación del lienzo y de la captura de audio por WebAudio separados: ahora se utiliza `HTMLVideoElement.captureStream()` para tomar ambas pistas del mismo video y reducir riesgos de desincronización o pérdida de audio.
+- Se exige detección de una pista de audio en la fuente. Si no aparece (o el archivo no tiene audio), se detiene por seguridad en vez de producir un video silencioso. No procesa intencionadamente videos sin audio en esta versión.
+- Se conserva la resolución del original: se retiraron los selectores de resolución y FPS que no correspondían a una captura directa.
+- La descarga queda bloqueada si falla la validación de duración y de decodificación hacia el final. La pista de audio de salida se comprueba **solo cuando el navegador expone la API `audioTracks`**, por lo que aún se necesita una escucha humana para verificar el sonido.
+- Tiempo máximo de procesamiento y errores más explícitos.
 
 ## Uso
 
-1. Abrí `index.html` en Chrome o Edge actualizado (Windows recomendado). También podés publicarlo en GitHub Pages.
-2. Elegí un video que el navegador pueda reproducir (MP4 H.264 y WebM son las mejores opciones).
-3. Seleccioná calidad, resolución y FPS. Presioná **Comprimir video**.
-4. Dejá la pestaña visible durante la reproducción completa del archivo, y descargá el resultado.
-
-La aplicación selecciona el primer códec de grabación admitido entre VP9/WebM, VP8/WebM o H.264/MP4. **No utiliza AV1 ni un motor neuronal**, y puede generar un resultado más grande que el original. No hay garantía de calidad idéntica. El objetivo del -50% respecto a AV1 es una meta de investigación, no una característica del prototipo.
+1. Abrir `index.html` con Chrome/Edge de escritorio actualizado, o publicar los archivos de esta carpeta directamente en la raíz del repositorio GitHub Pages.
+2. Elegir un video MP4 (H.264/AAC recomendado).
+3. Elegir máxima reducción, equilibrada o alta calidad.
+4. Mantener la pestaña visible durante la captura a tiempo real. Descargar solo si aparece **Archivo validado**.
+5. Reproducir el archivo final hasta el último segundo y escuchar el audio. Comparar el tamaño, duración, resolución, FPS y calidad con el original.
 
 ## Limitaciones
 
-- La velocidad es aproximadamente tiempo real (un video de 10 minutos tarda aproximadamente 10 minutos).
-- El navegador debe decodificar el archivo de origen, y debe soportar `MediaRecorder` y `canvas.captureStream`.
-- El video sale como WebM o MP4 en función del navegador; no se puede garantizar el códec ni la extensión MP4.
-- Limita la resolución a 1920×1080; FPS máximo 30. Puede requerir bajar resolución para reducir tamaño.
-- En algunos navegadores el audio puede no estar disponible o quedar silencioso. Verificá la salida antes de borrar el original.
-- La pestaña debe mantenerse visible; cambiar de pestaña o suspender el equipo puede producir fallos o ralentización.
-- No es compatible necesariamente con MKV/MOV o formatos que el navegador no pueda leer.
-- Los videos grandes consumen memoria porque la grabación se reúne para su descarga.
-- No sirve para comparar calidad objetiva SSIM/VMAF ni superar AV1. Un benchmark real requiere un codificador AV1 de referencia y medición a igual calidad.
+- El método es en tiempo real y depende de `captureStream` y MediaRecorder del navegador. Funciona mejor en Chrome o Edge de escritorio. Safari/iOS y determinados formatos pueden no ser compatibles.
+- La duración se verifica mediante reproducción/seek del WebM y puede fallar en implementaciones que no permitan buscar al final. En ese caso la descarga se bloquea antes de aprobar un archivo no verificado.
+- La presencia y calidad del audio **no están garantizadas en todos los navegadores**; el mensaje «audio detectado» se refiere a la pista de entrada capturada, no a una auditoría de decodificación del resultado.
+- Si la pestaña queda en segundo plano, la batería está baja o el navegador suspende la captura, puede fallar. El programa intenta bloquear descargas truncadas.
+- El programa usa codificadores VP9, VP8 o H.264 ofrecidos por el navegador; no codifica en AV1 ni garantiza archivos más pequeños.
 
-## Publicación gratis en GitHub Pages
+## Publicar en GitHub Pages
 
-1. Creá un repositorio nuevo en GitHub, por ejemplo `novashrink-web`.
-2. Subí **index.html**, **styles.css** y **app.js** a la raíz.
-3. En **Settings → Pages → Build and deployment** elegí **Deploy from a branch**; seleccioná `main`, directorio `/(root)` y guardá.
-4. Accedé a `https://TU_USUARIO.github.io/novashrink-web/` cuando GitHub publique el sitio.
+En el repositorio `umiprint34-dev/novashrink-web`, subir/reemplazar `index.html`, `app.js`, `styles.css` y `README.md`. En Settings → Pages, elegir rama `main` y carpeta `/(root)`.
 
-No necesitás contratar un backend para esta versión. GitHub Pages sirve los archivos estáticos y el video permanece en el dispositivo del visitante.
+## QA realizado
 
-## Pruebas recomendadas
+- `node --check app.js`: válido.
+- Archivos HTML y recursos comprobados localmente.
+- **La prueba real en Chromium no pudo completarse porque el entorno restringe el acceso del navegador a la página local**; por ello v0.4 es una corrección candidata pendiente de prueba real con el video de 58,64 s original.
 
-- MP4 H.264 con audio AAC de 5 a 10 segundos.
-- Verificar que el archivo resultante se abra y contenga audio.
-- Repetir con una escena rápida y una estática para observar las diferencias de calidad/tamaño.
-- Probar Google Chrome y Microsoft Edge por separado.
+## Control de aceptación
 
-## Arquitectura
-
-`Archivo → video HTML → canvas 2D → MediaRecorder (VP9/VP8/H.264) → Blob → descarga`
-
-Esta versión no usa servicios externos, API, permisos de cuenta ni cookies.
+- Video original: 58,64 s, 1080×1080, 25 fps, con audio AAC.
+- Resultado esperado: duración aproximadamente igual (±1,6 s como límite programático), pista de audio audible, video completo y resolución intacta.
+- Comparación de compresión frente a AV1: solo válida si son equivalentes duración, audio, FPS y calidad visual.
