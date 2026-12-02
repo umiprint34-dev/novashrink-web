@@ -1,5 +1,15 @@
-# Validación técnica 0.8.5
-- Sintaxis JS: node --check app.js, zstd.js y frame-audit.js.
-- Consistencia HTML/archivos: archivos vinculados presentes.
-- Prueba de navegador: Chromium del entorno rechaza la navegación local con `ERR_BLOCKED_BY_ADMINISTRATOR`; por lo tanto NO fue validada la compresión extremo a extremo.
-- Comprobación funcional prevista para Chrome del usuario con video original de 58,65 s.
+# Lista de pruebas (0.9.0)
+
+## Comprobaciones automatizadas realizadas
+- Sintaxis de módulos JS mediante `node --check`.
+- Referencias a elementos de la interfaz y archivos publicados.
+- Estructura del archivo ZIP.
+
+## Pendientes en Chrome/Edge del usuario
+- MP4 H.264/AAC de 58.65 s, 1080x1080 y 1466 cuadros.
+- MP4 3 s, 24 FPS con audio mono.
+- WebM VP9/Opus, video sin audio (rechazo esperado), cancelación, nueva carga.
+- Control con ffprobe: duración, pista de audio, recuento real de fotogramas.
+- Escucha del audio para descartar desfases.
+
+**No declarar como validada una compresión sin hacer estas pruebas.** El entorno de Chromium de autoría impide navegar a servidores locales y `file://`, por lo que la prueba de extremo a extremo no pudo ejecutarse aquí.

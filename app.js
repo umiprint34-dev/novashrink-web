@@ -1,3 +1,4 @@
+import {checkWebCodecs,compressWebCodecs} from './webcodecs-engine.js';
 // Auditoria integrada para evitar fallos al importar un segundo modulo.
 // NovaShrink 0.7 — static container frame audit (no external dependencies).
 // Counts encoded samples/blocks; does not certify visual equivalence or actual rendering.
@@ -23,13 +24,13 @@ function webmInfo(d){let count=0,hasVideo=false,hasAudio=false,videoTrack=1;cons
 async function auditContainer(blob){const bytes=new Uint8Array(await blob.arrayBuffer());const mp4=mp4Info(bytes);if(mp4?.videoFrames!=null)return mp4;return webmInfo(bytes)||{format:'unknown',videoFrames:null,audioPresent:null};}
 
 'use strict';
-// NovaShrink Lab 0.8.5 — browser-native codec laboratory, NOT a neural codec.
+// NovaShrink Lab 0.9 — controlled-timestamp WebCodecs laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 window.__novaAppBooted = true;
 window.dispatchEvent(new Event('novashrink:booted'));
 const source = $('sourceVideo');
 let inputFile=null,inputURL=null,resultURL=null,reportURL=null,working=false,aborted=false;
-let activeRecorder=null, sourceAudit=null, loadSequence=0;
+let activeRecorder=null, sourceAudit=null, loadSequence=0, codecProbe=null, cancelController=null;
 window.NovaShrinkVideo={blob:null,name:null};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=n=>{let u=0;while(n>=1024&&u<3){n/=1024;u++;}return `${n.toFixed(u?2:0)} ${['B','KiB','MiB','GiB'][u]}`;};
@@ -48,11 +49,11 @@ const selectedCodecs=()=>{
  const extras=supported.filter(c=>c.key!=='webm'&&c.key!==main.key).slice(0,2);
  return [{...main,scale:.58,label:'Bajo bitrate'}, {...main,scale:.78,label:'Bitrate moderado'}, {...main,scale:1,label:'Calidad base'},...extras.map(c=>({...c,scale:.80,label:'Otro códec'}))].slice(0,5);
 };
-function updateWorkflow(){const mode=$('workflowMode').value;const notes={fast:'Una codificación y, solo si falla, un intento alternativo con otro códec.',smart:'Pruebas cortas y hasta tres codificaciones completas con reintentos; auditoría de calidad, audio y cuadros.',deep:'Se codifican varios archivos completos y se elige el menor que cumpla el umbral.'};$('workflowNote').textContent=notes[mode];}
-$('workflowMode').addEventListener('change',updateWorkflow);updateWorkflow();
-$('featureStatus').textContent=supported.length?supported.map(c=>c.name).join(' · '):'Sin codificador compatible';
-$('availableCodecs').textContent=supported.length?'Códecs disponibles: '+supported.map(c=>c.name).join(', '):'Necesitás Chrome o Edge en computadora con MediaRecorder.';
-$('codecNote').textContent='Se verifican fotogramas MP4/WebM y se rechazan salidas incompletas. MediaRecorder todavía puede descartar cuadros: esta versión detecta el fallo, no lo elimina. No incluye AV1 ni IA neuronal propia.';
+function updateWorkflow(){const mode=$('workflowMode').value,controlled=$('engineSelect').value==='webcodecs';const notes=controlled?{fast:'Una compresión completa y, si falla, un reintento con bitrate mayor.',smart:'Hasta tres codificaciones completas con bitrate creciente; detenerse al aprobar SSIM, audio y fotogramas.',deep:'Hasta tres codificaciones completas, con reproducción lenta para priorizar captura de fotogramas.'}:{fast:'Una codificación MediaRecorder con opción alternativa.',smart:'Pruebas cortas y hasta tres codificaciones completas.',deep:'Comparación exhaustiva de varios archivos completos.'};$('workflowNote').textContent=notes[mode];}
+$('workflowMode').addEventListener('change',updateWorkflow);$('engineSelect').addEventListener('change',updateWorkflow);updateWorkflow();
+$('featureStatus').textContent='WebCodecs: verificando…'; checkWebCodecs().then(x=>{codecProbe=x;$('featureStatus').textContent=x.ok?'Motor WebCodecs disponible ('+x.codec+')':x.reason; $('codecNote').textContent=x.ok?'WebCodecs con tiempos explícitos y audio Opus. Se auditan duración, cuadros y audio antes de descargar.':'WebCodecs no disponible: '+x.reason+' Elegí modo de compatibilidad para usar MediaRecorder.';}).catch(e=>{codecProbe={ok:false,reason:String(e)};$('featureStatus').textContent='WebCodecs no disponible';});
+$('availableCodecs').textContent='Motor WebCodecs: VP9/VP8 + Opus (si está disponible). Compatibilidad MediaRecorder: '+(supported.length?supported.map(c=>c.name).join(', '):'no disponible')+'.';
+
 function clearOutput(){if(resultURL)URL.revokeObjectURL(resultURL);if(reportURL)URL.revokeObjectURL(reportURL);resultURL=reportURL=null;window.NovaShrinkVideo={blob:null,name:null};window.dispatchEvent(new Event('novashrink:clear'));visible('resultBox',false);visible('zstdPanel',false);}
 function eventWait(el,ev,ms=15000){return new Promise((resolve,reject)=>{
  let done=false;const timer=setTimeout(()=>finish(new Error('Se agotó el tiempo esperando '+ev)),ms);
@@ -100,8 +101,8 @@ async function loadFile(f){
      if(token!==loadSequence)return;
      $('fileMeta').textContent+= sourceAudit.videoFrames!=null?` · ${sourceAudit.videoFrames} cuadros`:' · conteo no disponible';
    }catch(err){if(token!==loadSequence)return;sourceAudit=null;throw Error('No se pudo auditar el archivo: '+(err.message||String(err)));}
-   if(typeof source.captureStream!=='function')throw Error('Este navegador no permite capturar este video. Usá Chrome/Edge de escritorio.');
-   $('startButton').disabled=!supported.length;
+   if(!sourceAudit?.videoFrames)throw Error('El archivo no permite contar fotogramas; no se puede garantizar la integridad.');
+   $('startButton').disabled=false;
    $('fileMeta').textContent+=' · listo para comprimir';
  }catch(err){if(token!==loadSequence)return;failure('No se pudo cargar el video: '+(err.message||String(err)));$('startButton').disabled=true;}
 }
@@ -127,7 +128,7 @@ $('resetUploader').addEventListener('click',()=>{
 window.addEventListener('error',e=>{
  if(!working && !inputFile)$('uploadHealth').textContent='Error de interfaz detectado: '+e.message;
 });
-$('cancelButton').addEventListener('click',()=>{aborted=true;source.pause();$('cancelButton').disabled=true;progress(0,'Cancelando…');});
+$('cancelButton').addEventListener('click',()=>{aborted=true;cancelController?.abort();source.pause();$('cancelButton').disabled=true;progress(0,'Cancelando…');});
 function targetRate(scale=1){const pixels=source.videoWidth*source.videoHeight;const base={small:.048,balanced:.085,quality:.145}[$('modeSelect').value]||.085;
  return Math.max(150000,Math.min(14000000,Math.round(pixels*25*base*scale)));}
 async function seekTo(el,time){if(Math.abs(el.currentTime-time)<.03)return;const p=eventWait(el,'seeked',15000);el.currentTime=time;await p;}
@@ -219,6 +220,19 @@ async function encode(candidate,index,total,clip=null){
    activeRecorder=null;v.pause();v.playbackRate=1;v.muted=true;
  }
 }
+async function encodeControlled(candidate,index,total){
+ if(!codecProbe?.ok)throw Error('WebCodecs no disponible: '+(codecProbe?.reason||'no inicializado'));
+ const selected={...candidate,key:codecProbe.codec.startsWith('vp8')?'vp8':'vp9',name:(codecProbe.codec.startsWith('vp8')?'VP8':'VP9')+' + Opus · WebCodecs',extension:'webm'};
+ // The browser cannot produce samples in offline order without an MP4 demuxer;
+ // live source decoding is timestamped explicitly and missing frames are audited.
+ const r=await compressWebCodecs({file:inputFile,video:source,width:source.videoWidth,height:source.videoHeight,duration:source.duration,expectedFrames:sourceAudit.videoFrames,bitrate:targetRate(candidate.scale),playbackRate:($('workflowMode').value==='deep'?.5:.75),codec:codecProbe.codec,webmCodec:codecProbe.webmCodec,signal:cancelController.signal,onProgress:(pct,label,detail)=>progress(Math.min(89,pct),label,detail)});
+ const meta=await inspect(r.blob,source.duration);
+ const audit=await auditContainer(r.blob);
+ const original=sourceAudit.videoFrames,output=audit.videoFrames;
+ if(!Number.isFinite(output)||output!==original)throw Error(`Fotogramas no coinciden: original ${original}, resultado ${output}.`);
+ if(audit.audioPresent!==true)throw Error('No se pudo confirmar pista de audio en WebM.');
+ return {...selected,blob:r.blob,bytes:r.blob.size,bitrate:targetRate(candidate.scale),meta,audit,telemetry:r.telemetry};
+}
 async function decodedVideo(blob){const v=document.createElement('video'),url=URL.createObjectURL(blob);v.src=url;v.preload='auto';v.muted=true;v.playsInline=true;try{if(v.readyState<1)await eventWait(v,'loadedmetadata');return {v,url};}catch(e){URL.revokeObjectURL(url);throw e;}}
 function framePixels(v,canvas,ctx,w=256){let h=Math.round(w*v.videoHeight/v.videoWidth);canvas.width=w;canvas.height=h;ctx.drawImage(v,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
 function metrics(a,b){const n=Math.min(a.length,b.length)/4;let sumA=0,sumB=0,mse=0,valsA=new Float64Array(n),valsB=new Float64Array(n);
@@ -234,29 +248,40 @@ async function qualityMeasure(blob,clip=null){const a=await decodedVideo(inputFi
  }finally{for(const {v,url} of [a,b]){v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}}
 }
 function addRow(r){const tr=document.createElement('tr');const cells=[r.name+(r.label?' · '+r.label:''),r.bytes?fmt(r.bytes):'—',r.score?`${r.score.ssim.toFixed(4)}`:'—',r.score?`${r.score.psnr.toFixed(1)} dB`:'—',r.audit?.videoFrames??'—',r.verdict||'—'];for(const val of cells){const td=document.createElement('td');td.textContent=val;tr.appendChild(td);}if(r.verdict==='Seleccionado')tr.className='winning';else if(r.verdict?.startsWith('Rechazado'))tr.className='rejected';$('benchmarkRows').appendChild(tr);}
-function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab085_informe.json';a.click();};}
+function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab09_informe.json';a.click();};}
 async function scoreAndRecord(candidate,index,total,results,clip=null){
- try{const r=await encode(candidate,index,total,clip);progress(87+(index/total)*12,'Midiendo similitud…');r.score=await qualityMeasure(r.blob,clip);r.verdict=r.score.ssim>=Number($('qualityTarget').value)?'Cumple umbral muestral':'Rechazado: similitud insuficiente';results.push(r);return r;}
+ try{const r= $('engineSelect').value==='webcodecs' ? await encodeControlled(candidate,index,total) : await encode(candidate,index,total,clip);progress(87+(index/total)*12,'Midiendo similitud…');r.score=await qualityMeasure(r.blob,clip);r.verdict=r.score.ssim>=Number($('qualityTarget').value)?'Cumple umbral muestral':'Rechazado: similitud insuficiente';results.push(r);return r;}
  catch(e){if(aborted)throw e;results.push({...candidate,error:String(e.message||e),verdict:'Rechazado: error'});return null;}
 }
 function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null,telemetry:r.telemetry??null};}
 function showAttempts(results){$('benchmarkRows').replaceChildren();results.forEach(addRow);visible('resultBox',true);}
 function writeAttemptReport(mode,threshold,results,pilots,winner=null){
- saveReport({app:'NovaShrink Lab',version:'0.8.5',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR sobre muestras de fotogramas: no demuestra equivalencia visual. El motor MediaRecorder puede perder cuadros. Cada resultado final requiere auditoría.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
+ saveReport({app:'NovaShrink Lab',version:'0.9.0',engine:$('engineSelect').value,mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR son muestrales, no equivalen a una garantía de similitud. WebCodecs escribe tiempos explícitos, pero la captura de cuadros aún depende del renderizado del navegador. Si faltan más de 1% de cuadros se rechaza el archivo.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
 }
 async function run(){
  if(working||!inputFile)return;
- working=true;aborted=false;$('startButton').disabled=true;clearOutput();visible('errorBox',false);visible('statusBox');$('cancelButton').disabled=false;$('benchmarkRows').replaceChildren();
+ working=true;aborted=false;cancelController=new AbortController();$('startButton').disabled=true;clearOutput();visible('errorBox',false);visible('statusBox');$('cancelButton').disabled=false;$('benchmarkRows').replaceChildren();
  const mode=$('workflowMode').value,threshold=Number($('qualityTarget').value),results=[],pilots=[];let winner=null;
  try{
-  const available=selectedCodecs();if(!available.length)throw Error('No hay codificadores compatibles.');
+  const controlled=$('engineSelect').value==='webcodecs';
+  if(controlled&&!codecProbe?.ok)throw Error('Motor WebCodecs no disponible: '+(codecProbe?.reason||'verificando compatibilidad'));
+  const available=controlled?[{key:'webcodecs',name:'WebCodecs VP9/Opus',scale:.7,extension:'webm'},{key:'webcodecs',name:'WebCodecs VP9/Opus',scale:1.05,extension:'webm'},{key:'webcodecs',name:'WebCodecs VP9/Opus',scale:1.55,extension:'webm'}]:selectedCodecs();
+  if(!available.length)throw Error('No hay codificadores compatibles.');
   if(mode==='fast'){
-   const picked={...principal(),scale:($('modeSelect').value==='small'?.62:1),label:'Modo rápido'};
+   const picked=controlled?{...available[0],scale:($('modeSelect').value==='small'?.62:1),label:'Modo rápido'}:{...principal(),scale:($('modeSelect').value==='small'?.62:1),label:'Modo rápido'};
    const first=await scoreAndRecord(picked,0,2,results);
    if(!first || first.score?.ssim<Number($('qualityTarget').value)){
-     const backup=supported.find(c=>c.key==='vp8')||supported.find(c=>c.key==='h264');
-     if(backup&&backup.key!==picked.key)await scoreAndRecord({...backup,scale:.85,label:'Alternativa automática'},1,2,results);
+     const backup=controlled?available[1]:(supported.find(c=>c.key==='vp8')||supported.find(c=>c.key==='h264'));
+     if(backup&&(controlled||backup.key!==picked.key))await scoreAndRecord({...backup,scale:.85,label:'Alternativa automática'},1,2,results);
    }
+  }else if(controlled){
+    // Explicitly timestamped motor: no clip pilots to avoid extra full-duration runs.
+    // Try up to three bitrate levels, stopping at the first approved result.
+    for(let i=0;i<available.length;i++){
+      if(aborted)throw Error('Proceso cancelado.');
+      const r=await scoreAndRecord({...available[i],label:'WebCodecs '+(i+1)},i,available.length,results);
+      if(r?.blob&&r.score?.ssim>=threshold)break;
+    }
   }else if(mode==='smart'){
    const seconds=Math.min(7,Math.max(2.5,source.duration*.16));
    const clip={start:Math.max(0,Math.min(source.duration-seconds-.3,source.duration*.36)),length:seconds};
@@ -302,7 +327,7 @@ async function run(){
   winner=valid[0];
   if(!winner)throw Error(`Ningún resultado superó la auditoría y SSIM ${threshold.toFixed(2)}. Revisá la tabla de intentos y el JSON; el archivo original no se modifica.`);
   winner.verdict='Seleccionado';
-  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_085_${winner.key}.${winner.extension}`;
+  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_09_${winner.key}.${winner.extension}`;
   $('downloadLink').href=resultURL;$('downloadLink').download=filename;
   $('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
   const saving=(1-winner.bytes/inputFile.size)*100;$('reduction').textContent=`${saving>=0?'-':'+'}${Math.abs(saving).toFixed(1)}%`;
@@ -315,7 +340,7 @@ async function run(){
   if(inputFile){showAttempts(results);writeAttemptReport(mode,threshold,results,pilots,winner?$('downloadLink').download:null);}
   if(!winner){$('resultHeading').textContent='Auditoría: ningún candidato aprobado';$('resultMessage').textContent='No se generó un archivo aprobado. Consultá los intentos y descargá el informe JSON.';visible('downloadLink',false);}
   else { $('resultHeading').textContent='✓ Archivo generado'; visible('downloadLink',true); }
-  working=false;$('startButton').disabled=!inputFile||!supported.length;$('cancelButton').disabled=true;
+  working=false;cancelController=null;$('startButton').disabled=!inputFile;$('cancelButton').disabled=true;
   source.pause();source.muted=true;source.controls=true;
  }
 }
