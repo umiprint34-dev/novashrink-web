@@ -1,33 +1,25 @@
-# NovaShrink Lab 0.7 — laboratorio online con auditoría de fotogramas
+# NovaShrink Lab 0.8 — aplicación web experimental
 
-## Qué cambia desde 0.6.1
+Sitio estático para GitHub Pages. Conserva las herramientas de NovaShrink 0.7, añade tres estrategias de proceso y un perfil SSIM 0,93. **No incluye inteligencia artificial neuronal ni AV1 propios.**
 
-- Comprueba **cantidad de muestras de video** para MP4 (incluidos MP4 fragmentados) y WebM, antes de aceptar un resultado. Máxima diferencia permitida: 1% (o al menos dos cuadros). Si no puede contar, **rechaza el candidato**.
-- Mantiene los controles existentes de duración, resolución y pista de audio declarada; el conteo no equivale a certificar reproducción fluida o sincronización exacta.
-- Calcula SSIM/PSNR aproximados con 14 muestras a 384 píxeles, frente a las 5 muestras a 256 píxeles de la versión anterior.
-- Registra la cantidad de fotogramas de entrada/salida en el informe JSON y en la tabla de candidatos.
-- Conserva la segunda capa Zstandard como función opcional. No se añaden algoritmos neuronales ni AV1 propios.
+## Cómo publicar
 
-## Instalación en GitHub Pages
+Subí a la raíz del repositorio `index.html`, `app.js`, `frame-audit.js`, `zstd.js`, `styles.css`, `.nojekyll` y opcionalmente `test_sample.mp4`. Activá GitHub Pages desde la rama `main` y `/(root)`. Recargá con Ctrl+F5.
 
-Reemplazá en la raíz del repositorio `index.html`, `app.js`, `styles.css`, `zstd.js`, `README.md` y subí el **nuevo archivo `frame-audit.js`**. Conservá `.nojekyll`. Cargá la página con recarga forzada (Ctrl+F5).
+## Modos
 
-`app.js` ahora es un módulo ES (`type=module`) e importa `frame-audit.js`: abrir `index.html` directamente como `file://` no está soportado. Publicalo en GitHub Pages o en un servidor local.
+- **Rápido**: una sola codificación completa con el códec principal. Verificación final de duración, cuadros, audio por estructura del contenedor y SSIM muestral.
+- **Inteligente**: prueba hasta tres candidatos con fragmentos de aproximadamente 2,5 a 7 segundos; toma el menor que supere el SSIM en la muestra y lo codifica una única vez completo. Si el resultado final no alcanza el umbral, se rechaza. Las muestras rápidas podrían no representar escenas difíciles.
+- **Exhaustivo**: codifica hasta cinco candidatos completos y selecciona el menor que pase verificación final y SSIM. Más lento.
 
-## Limitaciones y honestidad técnica
+## Perfiles
 
-El motor sigue siendo **MediaRecorder**: comprime en tiempo real y puede descartar cuadros por falta de recursos. Esta versión **detecta y rechaza** videos cuya pérdida de cuadros supere 1%, pero **no elimina la causa** ni garantiza que se genere un resultado aceptable. Si todos los candidatos fallan, mostrará un error en lugar de proporcionar un video incompleto.
+SSIM 0,98, 0,95 (predeterminado), 0,93 (pérdida leve) y 0,90 (agresivo). Ninguno es un porcentaje literal de pérdida. La medición se hace sobre 14 fotogramas a 384 px, no en todo el video.
 
-La comparación SSIM es muestral, no una prueba de calidad completa y sincronizada. Para comparar oficialmente contra AV1 hacen falta evaluaciones por fotograma y de audio, y controlar el bitrate. Zstandard comprime sin pérdida los bytes del resultado y puede no producir ahorro. La compresión neuronal prometida sigue pendiente.
+## Limitaciones
 
-## Prueba de regresión confirmada
+Usa MediaRecorder y los códecs disponibles en Chrome o Edge. La reproducción en tiempo real limita la velocidad, especialmente para el archivo completo. El conteo de cuadros y la duración pueden detectar pérdidas grandes, pero no todas las irregularidades temporales. Las pistas de audio se buscan en el contenedor; no se evalúa su calidad subjetiva. Zstandard sigue siendo opcional y la biblioteca se carga de CDN. Sin servicio de backend. El objetivo de superar AV1 en un 50% no se ha demostrado.
 
-El auditor de contenedores detectó lo siguiente en las muestras suministradas:
+## Recomendación para probar
 
-| Archivo | Cuadros detectados |
-|---|---:|
-| Original MP4 | 1466 |
-| NovaShrink H.264 + AAC anterior, 7,74 MiB | 1323 (se rechazaría) |
-| NovaShrink VP9 + Opus 0.4, 16,73 MB | 1465 (pasa el conteo) |
-
-Estas cifras son del parser; la confirmación integral de codificación en Chrome/Edge queda pendiente.
+Usá el mismo video de 58,64 s con el modo Inteligente y SSIM 0,93. Descargá el informe JSON; contrastá con Exhaustivo 0,95 y con el original.
