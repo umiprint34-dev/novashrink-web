@@ -1,9 +1,10 @@
+import {auditContainer} from './frame-audit.js';
 'use strict';
-// NovaShrink Lab 0.6 — browser-native codec laboratory, NOT a neural codec.
+// NovaShrink Lab 0.7 — browser-native codec laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 const source = $('sourceVideo');
 let inputFile=null,inputURL=null,resultURL=null,reportURL=null,working=false,aborted=false;
-let activeRecorder=null;
+let activeRecorder=null, sourceAudit=null;
 window.NovaShrinkVideo={blob:null,name:null};
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const fmt=n=>{let u=0;while(n>=1024&&u<3){n/=1024;u++;}return `${n.toFixed(u?2:0)} ${['B','KiB','MiB','GiB'][u]}`;};
@@ -24,7 +25,7 @@ const selectedCodecs=()=>{
 };
 $('featureStatus').textContent=supported.length?supported.map(c=>c.name).join(' · '):'Sin codificador compatible';
 $('availableCodecs').textContent=supported.length?'Códecs disponibles: '+supported.map(c=>c.name).join(', '):'Necesitás Chrome o Edge en computadora con MediaRecorder.';
-$('codecNote').textContent='Este laboratorio usa MediaRecorder y codificadores disponibles en tu navegador. No incluye AV1 ni IA neuronal propia.';
+$('codecNote').textContent='Se verifican fotogramas MP4/WebM y se rechazan salidas incompletas. MediaRecorder todavía puede descartar cuadros: esta versión detecta el fallo, no lo elimina. No incluye AV1 ni IA neuronal propia.';
 function clearOutput(){if(resultURL)URL.revokeObjectURL(resultURL);if(reportURL)URL.revokeObjectURL(reportURL);resultURL=reportURL=null;window.NovaShrinkVideo={blob:null,name:null};window.dispatchEvent(new Event('novashrink:clear'));visible('resultBox',false);visible('zstdPanel',false);}
 function eventWait(el,ev,ms=15000){return new Promise((resolve,reject)=>{
  let done=false;const timer=setTimeout(()=>finish(new Error('Se agotó el tiempo esperando '+ev)),ms);
@@ -32,10 +33,11 @@ function eventWait(el,ev,ms=15000){return new Promise((resolve,reject)=>{
  function ok(){finish();}function bad(){finish(new Error('No se pudo decodificar el video'));}
  el.addEventListener(ev,ok);el.addEventListener('error',bad);
  });}
-function clearInput(){if(working)return;clearOutput();if(inputURL)URL.revokeObjectURL(inputURL);inputURL=null;inputFile=null;$('fileInput').value='';source.pause();source.removeAttribute('src');source.load();visible('dropzone');visible('fileInfo',false);visible('sourceVideo',false);visible('errorBox',false);$('startButton').disabled=true;}
+function clearInput(){if(working)return;clearOutput();if(inputURL)URL.revokeObjectURL(inputURL);inputURL=null;inputFile=null;sourceAudit=null;$('fileInput').value='';source.pause();source.removeAttribute('src');source.load();visible('dropzone');visible('fileInfo',false);visible('sourceVideo',false);visible('errorBox',false);$('startButton').disabled=true;}
 async function loadFile(f){if(!f||working)return;clearInput();inputFile=f;inputURL=URL.createObjectURL(f);source.src=inputURL;source.muted=true;source.controls=true;visible('dropzone',false);visible('fileInfo');visible('sourceVideo');$('fileName').textContent=f.name;$('fileMeta').textContent='Leyendo metadatos…';try{
  if(source.readyState<1)await eventWait(source,'loadedmetadata');if(!Number.isFinite(source.duration)||source.duration<=0)throw Error('El archivo no declara una duración válida.');
  $('fileMeta').textContent=`${fmt(f.size)} · ${source.duration.toFixed(2)} s · ${source.videoWidth}×${source.videoHeight}`;
+ sourceAudit=await auditContainer(f); $('fileMeta').textContent += sourceAudit.videoFrames!=null ? ` · ${sourceAudit.videoFrames} cuadros` : ' · conteo no disponible';
  if(typeof source.captureStream!=='function')throw Error('Este navegador no permite capturar video con audio. Usá Chrome/Edge en computadora.');
  $('startButton').disabled=!supported.length;
  }catch(e){failure(e.message);$('startButton').disabled=true;}}
@@ -84,7 +86,14 @@ async function encode(candidate,index,total){
  if(aborted)throw Error('Proceso cancelado');await delay(350);if(recorder.state!=='inactive')recorder.stop();await done;
  const blob=new Blob(chunks,{type:recorder.mimeType||candidate.mime});if(blob.size<1500)throw Error('Archivo de salida vacío.');
  progress((index+.94)/total*87,'Verificando integridad…');const meta=await inspect(blob,source.duration);
- return {...candidate,blob,bytes:blob.size,meta,bitrate:targetRate(candidate.scale)};
+ const audit=await auditContainer(blob);
+ const expected=sourceAudit?.videoFrames, observed=audit.videoFrames;
+ if(expected!=null && observed!=null){
+   const delta=Math.abs(observed-expected),tol=Math.max(2,Math.ceil(expected*.01));
+   if(delta>tol)throw Error(`Cuadros perdidos o agregados: original ${expected}, resultado ${observed} (máximo tolerado ${tol}). Candidato descartado.`);
+ }else throw Error('No fue posible verificar el número de fotogramas: candidato descartado por seguridad.');
+ if(audit.audioPresent===false)throw Error('La salida no contiene una pista de audio.');
+ return {...candidate,blob,bytes:blob.size,meta,audit,bitrate:targetRate(candidate.scale)};
  }finally{clearInterval(ticker);try{if(recorder?.state==='recording')recorder.stop();}catch{};try{stream.getTracks().forEach(t=>t.stop());}catch{};activeRecorder=null;v.pause();v.muted=true;}
 }
 async function decodedVideo(blob){const v=document.createElement('video'),url=URL.createObjectURL(blob);v.src=url;v.preload='auto';v.muted=true;v.playsInline=true;try{if(v.readyState<1)await eventWait(v,'loadedmetadata');return {v,url};}catch(e){URL.revokeObjectURL(url);throw e;}}
@@ -95,14 +104,14 @@ function metrics(a,b){const n=Math.min(a.length,b.length)/4;let sumA=0,sumB=0,ms
  va/=n;vb/=n;cov/=n;mse/=n;const c1=(.01*255)**2,c2=(.03*255)**2;
  const ssim=((2*ma*mb+c1)*(2*cov+c2))/((ma*ma+mb*mb+c1)*(va+vb+c2));return {ssim,psnr:mse===0?99:10*Math.log10(255*255/mse)};}
 async function qualityMeasure(blob){const a=await decodedVideo(inputFile),b=await decodedVideo(blob),ca=document.createElement('canvas'),cb=document.createElement('canvas'),xa=ca.getContext('2d',{willReadFrequently:true}),xb=cb.getContext('2d',{willReadFrequently:true});let totalS=0,totalP=0,count=0;
- try{const dur=Math.min(a.v.duration,b.v.duration);for(const frac of [.13,.31,.5,.69,.86]){
+ try{const dur=Math.min(a.v.duration,b.v.duration);for(const frac of [.04,.10,.17,.24,.31,.38,.45,.52,.59,.66,.73,.80,.87,.94]){
  if(aborted)throw Error('Proceso cancelado');const t=Math.min(dur-1,Math.max(.2,dur*frac));await seekTo(a.v,t);await seekTo(b.v,t);
- const x=framePixels(a.v,ca,xa);const y=framePixels(b.v,cb,xb);const m=metrics(x,y);totalS+=m.ssim;totalP+=m.psnr;count++;
+ const x=framePixels(a.v,ca,xa,384);const y=framePixels(b.v,cb,xb,384);const m=metrics(x,y);totalS+=m.ssim;totalP+=m.psnr;count++;
  }return {ssim:totalS/count,psnr:totalP/count,framesSampled:count};
  }finally{for(const {v,url} of [a,b]){v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}}
 }
-function addRow(r){const tr=document.createElement('tr');const cells=[r.name+(r.scale!==1?' · bajo bitrate':''),r.bytes?fmt(r.bytes):'—',r.score?`${r.score.ssim.toFixed(4)}`:'—',r.score?`${r.score.psnr.toFixed(1)} dB`:'—',r.verdict||'—'];for(const val of cells){const td=document.createElement('td');td.textContent=val;tr.appendChild(td);}if(r.verdict==='Seleccionado')tr.className='winning';else if(r.verdict?.startsWith('Rechazado'))tr.className='rejected';$('benchmarkRows').appendChild(tr);}
-function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab06_informe.json';a.click();};}
+function addRow(r){const tr=document.createElement('tr');const cells=[r.name+(r.scale!==1?' · bajo bitrate':''),r.bytes?fmt(r.bytes):'—',r.score?`${r.score.ssim.toFixed(4)}`:'—',r.score?`${r.score.psnr.toFixed(1)} dB`:'—',r.audit?.videoFrames??'—',r.verdict||'—'];for(const val of cells){const td=document.createElement('td');td.textContent=val;tr.appendChild(td);}if(r.verdict==='Seleccionado')tr.className='winning';else if(r.verdict?.startsWith('Rechazado'))tr.className='rejected';$('benchmarkRows').appendChild(tr);}
+function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab07_informe.json';a.click();};}
 async function run(){if(working||!inputFile)return;working=true;aborted=false;$('startButton').disabled=true;clearOutput();visible('errorBox',false);visible('statusBox');$('cancelButton').disabled=false;$('benchmarkRows').replaceChildren();
  const candidates=selectedCodecs(),threshold=Number($('qualityTarget').value);const results=[];let winner=null;
  try{if(!candidates.length)throw Error('No hay codificadores compatibles.');
@@ -113,12 +122,12 @@ async function run(){if(working||!inputFile)return;working=true;aborted=false;$(
  const valid=results.filter(r=>r.blob&&r.score?.ssim>=threshold);valid.sort((a,b)=>a.bytes-b.bytes);winner=valid[0];
  if(!winner){results.forEach(addRow);throw Error(`Ningún candidato alcanzó SSIM ${threshold.toFixed(2)} en la muestra. No se ofrece un video de calidad insuficiente. Probá otro perfil o menor exigencia.`);}
  winner.verdict='Seleccionado';results.forEach(addRow);
- resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_06_${winner.key}.${winner.extension}`;
+ resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_07_${winner.key}.${winner.extension}`;
  $('downloadLink').href=resultURL;$('downloadLink').download=filename;$('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
  const saving=(1-winner.bytes/inputFile.size)*100;$('reduction').textContent=`${saving>=0?'-':'+'}${Math.abs(saving).toFixed(1)}%`;
- $('resultMessage').textContent=`Mejor candidato: ${winner.name}. Duración: ${winner.meta.duration.toFixed(2)} s; pista de audio solicitada y capturada (presencia final no comprobable con esta API). SSIM muestral ${winner.score.ssim.toFixed(4)} / umbral ${threshold.toFixed(2)}. ${saving>=0?'Ahorro':'Aumento'} ${Math.abs(saving).toFixed(1)}%. Calidad perceptual y FPS exactos requieren auditoría externa.`;
+ $('resultMessage').textContent=`Mejor candidato: ${winner.name}. Duración: ${winner.meta.duration.toFixed(2)} s; pista de audio solicitada y capturada (presencia final no comprobable con esta API). Cuadros: ${winner.audit.videoFrames}/${sourceAudit.videoFrames}. SSIM muestral ${winner.score.ssim.toFixed(4)} / umbral ${threshold.toFixed(2)}. ${saving>=0?'Ahorro':'Aumento'} ${Math.abs(saving).toFixed(1)}%. Calidad perceptual y FPS exactos requieren auditoría externa.`;
  window.NovaShrinkVideo={blob:winner.blob,name:filename};window.dispatchEvent(new Event('novashrink:ready'));
- saveReport({app:'NovaShrink Lab',version:'0.6',created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight},threshold,note:'SSIM/PSNR calculados sobre 5 fotogramas a 256px con alineación temporal aproximada. No certifican equivalencia visual ni audio final.',results:results.map(r=>({codec:r.name,scale:r.scale,bytes:r.bytes||null,bitrateRequested:r.bitrate||null,duration:r.meta?.duration||null,ssim:r.score?.ssim||null,psnr:r.score?.psnr||null,verdict:r.verdict,error:r.error||null})),winner:filename});
+ saveReport({app:'NovaShrink Lab',version:'0.7',created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR calculados sobre 14 fotogramas a 384px con alineación temporal aproximada. No certifican equivalencia visual ni audio final.',results:results.map(r=>({codec:r.name,scale:r.scale,bytes:r.bytes||null,bitrateRequested:r.bitrate||null,duration:r.meta?.duration||null,videoFrames:r.audit?.videoFrames||null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim||null,psnr:r.score?.psnr||null,verdict:r.verdict,error:r.error||null})),winner:filename});
  visible('resultBox');progress(100,'Laboratorio completado');
  }catch(e){failure(e.message||String(e));progress(0,'Laboratorio detenido');}
  finally{working=false;$('startButton').disabled=!inputFile||!supported.length;$('cancelButton').disabled=true;source.pause();source.muted=true;source.controls=true;}

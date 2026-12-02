@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#08111f">
   <meta name="description" content="NovaShrink Web: comprime videos en tu navegador sin subirlos a servidores.">
-  <title>NovaShrink Lab 0.6.1 — Laboratorio de compresión</title>
+  <title>NovaShrink Lab 0.7 — Laboratorio de compresión</title>
   <link rel="stylesheet" href="styles.css?v=061">
 </head>
 <body>
@@ -14,7 +14,7 @@
     <main>
       <section class="intro">
         <div class="eyebrow">LABORATORIO DE COMPRESIÓN · SIN INSTALACIONES</div>
-        <h1>NovaShrink <span>Lab 0.6</span><br>Compará antes de descargar.</h1>
+        <h1>NovaShrink <span>Lab 0.7</span><br>Compará antes de descargar.</h1>
         <p>Probá varias codificaciones, medí similitud visual y conservá el resultado más eficiente. Todo se procesa en tu dispositivo.</p>
       </section>
       <div class="workspace">
@@ -41,7 +41,7 @@
             <div class="field"><label for="qualityTarget">SSIM mínimo aproximado frente al original</label>
               <select id="qualityTarget"><option value="0.90">0,90 · Experimental (pérdida visible posible)</option><option value="0.95" selected>0,95 · Equilibrado (recomendado)</option><option value="0.98">0,98 · Alta fidelidad (detalles finos)</option></select>
             </div>
-            <p class="setting-note">Se comparan cinco fotogramas a 256 px, no el video completo. 0,90 no equivale a una pérdida visual del 10%. La calidad no puede garantizarse con una única métrica. El navegador decide qué códecs admite: AV1 y la compresión neuronal no están disponibles en esta edición.</p>
+            <p class="setting-note">Se comparan 14 fotogramas a 384 px, no el video completo. 0,90 no equivale a una pérdida visual del 10%. La calidad no puede garantizarse con una única métrica. El navegador decide qué códecs admite: AV1 y la compresión neuronal no están disponibles en esta edición.</p>
             <p id="availableCodecs" class="setting-note"></p>
           </section>
           <button id="startButton" class="primary-button" disabled type="button">Iniciar laboratorio <span>→</span></button>
@@ -54,7 +54,7 @@
             <div class="result-head">✓ Archivo generado</div>
             <div class="result-stats"><div><small>Original</small><strong id="originalSize">—</strong></div><div><small>Comprimido</small><strong id="compressedSize">—</strong></div><div><small>Variación</small><strong id="reduction">—</strong></div></div>
             <p id="resultMessage"></p>
-            <div class="table-scroll"><table class="comparison"><thead><tr><th>Candidato</th><th>Tamaño</th><th>SSIM muestra</th><th>PSNR</th><th>Resultado</th></tr></thead><tbody id="benchmarkRows"></tbody></table></div>
+            <div class="table-scroll"><table class="comparison"><thead><tr><th>Candidato</th><th>Tamaño</th><th>SSIM muestra</th><th>PSNR</th><th>Cuadros</th><th>Resultado</th></tr></thead><tbody id="benchmarkRows"></tbody></table></div>
             <a id="downloadLink" class="download-button" download>↓ Descargar video elegido</a>
             <button id="reportButton" class="secondary-button" type="button">↓ Descargar informe JSON</button>
           </div>
@@ -82,13 +82,13 @@
             <div class="guide-step"><span>3</span><div><strong>Descargá</strong><p>Descargá el mejor candidato que cumpla el umbral de similitud.</p></div></div>
           </section>
           <section class="info-card"><span>🔒</span><div><strong>100% local</strong><p>El archivo no se envía a nuestros servidores. Podés incluso usar esta página sin conexión después de cargarla.</p></div></section>
-          <section class="disclaimer"><strong>Versión experimental 0.6.1</strong><p>Zstandard se carga de un proveedor externo solo al solicitarlo, por lo que la primera carga requiere Internet. La conversión tarda al menos lo mismo que la duración del video. Si el navegador no detecta audio o no puede verificar el archivo final, bloqueará la descarga. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción objetivo de 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
+          <section class="disclaimer"><strong>Versión experimental 0.7</strong><p>Zstandard se carga de un proveedor externo solo al solicitarlo, por lo que la primera carga requiere Internet. La conversión tarda al menos lo mismo que la duración del video. Si el navegador no detecta audio o no puede verificar el archivo final, bloqueará la descarga. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción objetivo de 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
         </aside>
       </div>
     </main>
-    <footer>NovaShrink Lab 0.6.1 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
+    <footer>NovaShrink Lab 0.7 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
   </div>
-  <script src="app.js?v=061" defer></script>
-  <script type="module" src="zstd.js?v=061"></script>
+  <script type="module" src="app.js?v=07"></script>
+  <script type="module" src="zstd.js?v=07"></script>
 </body>
 </html>
