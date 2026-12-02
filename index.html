@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08111f">
+  <meta name="description" content="NovaShrink Web: comprime videos en tu navegador sin subirlos a servidores.">
+  <title>NovaShrink Web — Compresión local de video</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar"><a class="brand" href="./" aria-label="NovaShrink Web inicio"><span class="brand-icon">◈</span><span>Nova<span class="brand-accent">Shrink</span> <small>WEB</small></span></a><span class="privacy"><span class="privacy-dot"></span> Procesamiento privado en tu navegador</span></header>
+    <main>
+      <section class="intro">
+        <div class="eyebrow">COMPRESOR DE VIDEO · SIN INSTALAR PROGRAMAS</div>
+        <h1>Videos más livianos.<br><span>Sin subirlos a ninguna nube.</span></h1>
+        <p>Elegí un archivo, ajustá la compresión y descargá el resultado. Todo se procesa en tu dispositivo.</p>
+      </section>
+      <div class="workspace">
+        <section class="panel main-panel" aria-labelledby="upload-title">
+          <div class="panel-heading"><span class="step">01</span><h2 id="upload-title">Tu video</h2></div>
+          <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.mp4,.webm" hidden>
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Elegir un archivo de video">
+            <div class="upload-icon">↥</div><h3>Arrastrá tu video aquí</h3><p>o elegí un archivo de tu computadora</p>
+            <button class="secondary-button" type="button" id="chooseButton">Seleccionar archivo</button>
+            <div class="supported">MP4 · MOV · WebM · otros formatos que acepte el navegador</div>
+          </div>
+          <div class="file-info hidden" id="fileInfo">
+            <div class="file-badge">▶</div><div class="file-details"><strong id="fileName"></strong><span id="fileMeta"></span></div><button id="clearButton" type="button" class="subtle-button" aria-label="Quitar video">✕</button>
+          </div>
+          <video id="sourceVideo" playsinline preload="metadata" class="source-video hidden" aria-label="Vista previa del archivo original"></video>
+          <div class="panel-heading options-heading"><span class="step">02</span><h2>Configuración</h2></div>
+          <div class="field"><label for="modeSelect">Compresión</label><select id="modeSelect"><option value="balanced">Equilibrada · recomendado</option><option value="small">Máxima reducción · menor calidad</option><option value="quality">Alta calidad · archivo mayor</option></select></div>
+          <div class="field"><label for="resolutionSelect">Resolución máxima</label><select id="resolutionSelect"><option value="source">Conservar resolución (máx. 1080p)</option><option value="720">720p</option><option value="480">480p</option></select></div>
+          <div class="field"><label for="fpsSelect">Cuadros por segundo</label><select id="fpsSelect"><option value="30">Hasta 30 FPS</option><option value="24">Hasta 24 FPS</option></select></div>
+          <p class="setting-note" id="codecNote">El formato de salida se elegirá según los códecs admitidos por tu navegador.</p>
+          <button id="startButton" class="primary-button" disabled type="button">Comprimir video <span>→</span></button>
+          <div id="statusBox" class="status-box hidden" aria-live="polite">
+            <div class="status-head"><strong id="statusText">Preparando…</strong><span id="percentage">0%</span></div>
+            <div class="progress-rail"><div id="progressBar" class="progress-bar"></div></div><p id="statusHint"></p>
+            <button id="cancelButton" class="subtle-button cancel-button" type="button">Cancelar</button>
+          </div>
+          <div id="resultBox" class="result-box hidden" aria-live="polite">
+            <div class="result-head">✓ Archivo generado</div>
+            <div class="result-stats"><div><small>Original</small><strong id="originalSize">—</strong></div><div><small>Comprimido</small><strong id="compressedSize">—</strong></div><div><small>Variación</small><strong id="reduction">—</strong></div></div>
+            <p id="resultMessage"></p><a id="downloadLink" class="download-button" download>↓ Descargar video</a>
+          </div>
+          <div id="errorBox" class="error-box hidden" role="alert"></div>
+        </section>
+        <aside class="side">
+          <section class="panel guide"><div class="panel-heading"><span class="step">?</span><h2>Cómo funciona</h2></div>
+            <div class="guide-step"><span>1</span><div><strong>Seleccioná</strong><p>Un video guardado en tu dispositivo.</p></div></div>
+            <div class="guide-step"><span>2</span><div><strong>Comprimí</strong><p>El navegador vuelve a codificar el video usando el mejor formato disponible entre VP9, VP8 o H.264.</p></div></div>
+            <div class="guide-step"><span>3</span><div><strong>Descargá</strong><p>Compará los tamaños y guardá el nuevo archivo.</p></div></div>
+          </section>
+          <section class="info-card"><span>🔒</span><div><strong>100% local</strong><p>El archivo no se envía a nuestros servidores. Podés incluso usar esta página sin conexión después de cargarla.</p></div></section>
+          <section class="disclaimer"><strong>Versión experimental 0.3</strong><p>La conversión tarda aproximadamente lo mismo que la duración del video. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción de hasta 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
+        </aside>
+      </div>
+    </main>
+    <footer>NovaShrink Web · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
+  </div>
+  <script src="app.js" defer></script>
+</body>
+</html>
