@@ -1,7 +1,5 @@
-# QA 0.8.1
-- Sintaxis JS: validar con `node --check` cada módulo.
-- Verificar en Chrome/Edge con video de 58,64 s y 1466 cuadros.
-- Probar candidato fallido seguido de candidato correcto.
-- Confirmar que un fallo total mantiene visibles los intentos y el botón JSON pero oculta la descarga de video.
-- Confirmar que ZSTD solo se habilita si se genera un video aprobado.
-- Verificar que el conteo de cuadros esté dentro del 1% y que la pista de audio esté presente.
+# Validación técnica 0.8.5
+- Sintaxis JS: node --check app.js, zstd.js y frame-audit.js.
+- Consistencia HTML/archivos: archivos vinculados presentes.
+- Prueba de navegador: Chromium del entorno rechaza la navegación local con `ERR_BLOCKED_BY_ADMINISTRATOR`; por lo tanto NO fue validada la compresión extremo a extremo.
+- Comprobación funcional prevista para Chrome del usuario con video original de 58,65 s.

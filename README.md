@@ -1,17 +1,21 @@
-# NovaShrink Lab 0.8.4 — Corrección de arranque y selección
+# NovaShrink Lab 0.8.5 — Corrección de sincronización temporal
 
-## Error corregido
-La versión 0.8.3 tenía dos `else` consecutivos en el bloque final de `run()` de `app.js`. El navegador rechazaba el archivo completo con `SyntaxError: Unexpected token else`, por eso el selector nativo mostraba el nombre de un archivo, pero JavaScript no lo registraba y el botón de inicio seguía deshabilitado.
+Sitio estático para GitHub Pages. Sustituí TODOS los archivos en la raíz del repositorio; luego recargá con Ctrl+F5. No subir el ZIP sin extraer.
 
-Esta versión reemplaza esos `else` por un bloque válido, integra `frame-audit.js` en `app.js` para evitar un fallo adicional de carga de módulos y agrega diagnóstico visible de arranque. El motor de compresión se conserva.
+## Qué cambió
+- La grabación MediaRecorder se pausa durante eventos `waiting`, `stalled` y `seeking`, y se reanuda cuando vuelve la reproducción; esto intenta no registrar pausas como segundos extras.
+- Se elimina la espera artificial de 350 ms previa a detener MediaRecorder.
+- Errores de duración diferenciados (exceso o recorte) y telemetría de captura: tiempo real de grabación, pausas y duración en el mensaje de error.
+- Si falla el candidato de modo rápido, se intenta un códec alternativo disponible (o uno alternativo cuando la similitud no llega al umbral).
+- Se mantienen auditoría estricta de duración, recuento de cuadros, audio y SSIM muestral; no se amplía la tolerancia para aprobar archivos defectuosos.
+- Motor local VP9/VP8/H.264 según navegador y segunda capa Zstandard opcional.
 
-## Actualizar GitHub Pages
-1. Descomprimí el ZIP.
-2. Subí el contenido a la raíz del repositorio `novashrink-web`, reemplazando archivos anteriores. **No subas el ZIP** como único archivo.
-3. Conservá `index.html`, `app.js`, `styles.css`, `zstd.js`, `.nojekyll`. `frame-audit.js` se incluye para compatibilidad, pero ya no se importa desde `app.js`.
-4. Al publicar, abrí la página y recargala con Ctrl+F5. Debajo del selector debe figurar el mensaje de selección y luego los metadatos.
+## Límites
+MediaRecorder asigna marcas de tiempo según reloj real del navegador. Pausar durante interrupciones puede reducir discrepancias, pero NO garantiza eliminar cualquier desviación ni conservar el número exacto de cuadros en equipos sobrecargados. No se ha integrado un codificador WebCodecs con sincronización propia. No incluye códec neuronal. La prueba integral de navegador no pudo ejecutarse por una restricción de acceso local del entorno; la sintaxis y paquete sí se validaron.
 
-## Validación
-`node --check` superado para `app.js` y `zstd.js`, ZIP verificado. No se ejecutó una prueba integral en navegador porque el acceso a páginas locales está restringido en este entorno.
-
-Procesá un video a la vez: el modo inteligente puede usar recursos importantes.
+## Prueba recomendada
+1. Cerrá otras pestañas NovaShrink.
+2. Cargá el mismo video de 58,65 s.
+3. Ejecutá Modo rápido, Equilibrada, SSIM 0,95.
+4. Si falla, descargá el informe JSON y revisá los tiempos de captura en el error.
+5. Si funciona, compará duración, cuadros, audio, tamaño y calidad visual.

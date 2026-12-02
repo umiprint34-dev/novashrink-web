@@ -23,7 +23,7 @@ function webmInfo(d){let count=0,hasVideo=false,hasAudio=false,videoTrack=1;cons
 async function auditContainer(blob){const bytes=new Uint8Array(await blob.arrayBuffer());const mp4=mp4Info(bytes);if(mp4?.videoFrames!=null)return mp4;return webmInfo(bytes)||{format:'unknown',videoFrames:null,audioPresent:null};}
 
 'use strict';
-// NovaShrink Lab 0.8.4 — browser-native codec laboratory, NOT a neural codec.
+// NovaShrink Lab 0.8.5 — browser-native codec laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 window.__novaAppBooted = true;
 window.dispatchEvent(new Event('novashrink:booted'));
@@ -48,7 +48,7 @@ const selectedCodecs=()=>{
  const extras=supported.filter(c=>c.key!=='webm'&&c.key!==main.key).slice(0,2);
  return [{...main,scale:.58,label:'Bajo bitrate'}, {...main,scale:.78,label:'Bitrate moderado'}, {...main,scale:1,label:'Calidad base'},...extras.map(c=>({...c,scale:.80,label:'Otro códec'}))].slice(0,5);
 };
-function updateWorkflow(){const mode=$('workflowMode').value;const notes={fast:'Una codificación completa con el códec predeterminado; sin búsqueda de otros candidatos.',smart:'Pruebas cortas y hasta tres codificaciones completas con reintentos; auditoría de calidad, audio y cuadros.',deep:'Se codifican varios archivos completos y se elige el menor que cumpla el umbral.'};$('workflowNote').textContent=notes[mode];}
+function updateWorkflow(){const mode=$('workflowMode').value;const notes={fast:'Una codificación y, solo si falla, un intento alternativo con otro códec.',smart:'Pruebas cortas y hasta tres codificaciones completas con reintentos; auditoría de calidad, audio y cuadros.',deep:'Se codifican varios archivos completos y se elige el menor que cumpla el umbral.'};$('workflowNote').textContent=notes[mode];}
 $('workflowMode').addEventListener('change',updateWorkflow);updateWorkflow();
 $('featureStatus').textContent=supported.length?supported.map(c=>c.name).join(' · '):'Sin codificador compatible';
 $('availableCodecs').textContent=supported.length?'Códecs disponibles: '+supported.map(c=>c.name).join(', '):'Necesitás Chrome o Edge en computadora con MediaRecorder.';
@@ -136,46 +136,88 @@ async function inspect(blob,durationExpected){
  try{if(video.readyState<1)await eventWait(video,'loadedmetadata',20000);
  let duration=video.duration;if(!Number.isFinite(duration)){const p=eventWait(video,'seeked',15000);video.currentTime=1e9;await p;duration=video.currentTime;}
  if(!Number.isFinite(duration)||duration<=0)throw Error('Duración del resultado no verificable.');
- const tolerance=Math.max(1.0,durationExpected*.018);if(Math.abs(duration-durationExpected)>tolerance)throw Error(`Resultado truncado: ${duration.toFixed(2)} s frente a ${durationExpected.toFixed(2)} s.`);
+ const tolerance=Math.max(1.0,durationExpected*.018);if(Math.abs(duration-durationExpected)>tolerance)throw Error(`Duración incorrecta: ${duration.toFixed(2)} s frente a ${durationExpected.toFixed(2)} s (${duration>durationExpected?'exceso':'recorte'} de ${Math.abs(duration-durationExpected).toFixed(2)} s).`);
  await seekTo(video,Math.max(.1,durationExpected-1.3));if(video.readyState<2)await eventWait(video,'loadeddata');
  if(video.videoWidth!==source.videoWidth||video.videoHeight!==source.videoHeight)throw Error('Resolución del resultado distinta de la original.');
  return {duration,width:video.videoWidth,height:video.videoHeight,audioStatus:'No verificable mediante HTMLVideoElement'};
  }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
 }
 async function encode(candidate,index,total,clip=null){
- const v=source;v.pause();v.muted=false;await seekTo(v,clip?.start??0);
- // After seeking, Chrome needs a frame before capturing.
+ const v=source;
+ v.pause();v.playbackRate=1;v.muted=false;
+ await seekTo(v,clip?.start??0);
  if(v.readyState<2)await eventWait(v,'loadeddata',15000);
- const stream=v.captureStream();let recorder=null,ticker=null;const chunks=[];
+ const stream=v.captureStream();let recorder=null,ticker=null;
+ const chunks=[],telemetry={stalls:0,pausedMs:0,elapsedWallMs:null,lastMediaTime:null,stopReason:null};
+ let stalledAt=0,recordingStart=0;
+ function onStall(){
+   if(!recorder||recorder.state!=='recording'||v.ended)return;
+   try{recorder.pause();stalledAt=performance.now();telemetry.stalls++;}catch(_){/* El navegador puede rechazar pause() */}
+ }
+ function onResume(){
+   if(!recorder||recorder.state!=='paused'||aborted)return;
+   if(stalledAt){telemetry.pausedMs+=performance.now()-stalledAt;stalledAt=0;}
+   try{recorder.resume();}catch(_){/* se validará el resultado */}
+ }
+ const events=[['waiting',onStall],['stalled',onStall],['seeking',onStall],['playing',onResume],['seeked',onResume]];
  try{
- // Some browsers expose tracks only after playback starts. In that case refuse rather than silently omit audio.
- const playPromise=v.play();await playPromise;
- const timeout=Date.now()+2500;while((!stream.getVideoTracks().length||!stream.getAudioTracks().length)&&Date.now()<timeout)await delay(70);
- if(!stream.getVideoTracks().length)throw Error('No se capturó pista de video.');
- if(!stream.getAudioTracks().length)throw Error('No se detectó pista de audio: se evita una exportación silenciosa.');
- recorder=new MediaRecorder(stream,{mimeType:candidate.mime,videoBitsPerSecond:targetRate(candidate.scale),audioBitsPerSecond:112000});activeRecorder=recorder;
- const done=new Promise((resolve,reject)=>{recorder.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};recorder.onerror=e=>reject(Error(e.error?.message||'Error en MediaRecorder'));recorder.onstop=resolve;});
- recorder.start(1000);
- // Report progress using media time, not wall time.
- ticker=setInterval(()=>{const f=clip?Math.min(1,Math.max(0,(v.currentTime-clip.start)/clip.length)):Math.min(1,v.currentTime/v.duration);progress(((index+f)/total)*87,`${clip?'Prueba breve':'Codificando'} ${index+1}/${total}: ${candidate.name}`,`${v.currentTime.toFixed(1)} s · ${Math.round(targetRate(candidate.scale)/1000)} kbps solicitados`);},350);
- await new Promise((resolve,reject)=>{const limit=Date.now()+Math.max(30000,v.duration*3600);const timer=setInterval(()=>{
- if(aborted){clearInterval(timer);resolve();}else if(v.ended||v.currentTime>=(clip?clip.start+clip.length-.08:v.duration-.12)){clearInterval(timer);resolve();}
- else if(recorder.state==='inactive'){clearInterval(timer);reject(Error('El codificador se detuvo antes de tiempo.'));}
- else if(Date.now()>limit){clearInterval(timer);reject(Error('Se agotó el plazo de reproducción.'));}
- },110);});
- if(aborted)throw Error('Proceso cancelado');await delay(350);if(recorder.state!=='inactive')recorder.stop();await done;
- const blob=new Blob(chunks,{type:recorder.mimeType||candidate.mime});if(blob.size<1500)throw Error('Archivo de salida vacío.');
- progress((index+.94)/total*87,'Verificando integridad…');const meta=await inspect(blob,clip?.length??source.duration);
- const audit=clip?{videoFrames:null,audioPresent:null,format:"sample"}:await auditContainer(blob);
- const expected=sourceAudit?.videoFrames, observed=audit.videoFrames;
- if(clip){/* Las muestras no representan la integridad del archivo completo. */}
- else if(expected!=null && observed!=null){
-   const delta=Math.abs(observed-expected),tol=Math.max(2,Math.ceil(expected*.01));
-   if(delta>tol)throw Error(`Cuadros perdidos o agregados: original ${expected}, resultado ${observed} (máximo tolerado ${tol}). Candidato descartado.`);
- }else throw Error('No fue posible verificar el número de fotogramas: candidato descartado por seguridad.');
- if(!clip&&audit.audioPresent===false)throw Error('La salida no contiene una pista de audio.');
- return {...candidate,blob,bytes:blob.size,meta,audit,bitrate:targetRate(candidate.scale)};
- }finally{clearInterval(ticker);try{if(recorder?.state==='recording')recorder.stop();}catch{};try{stream.getTracks().forEach(t=>t.stop());}catch{};activeRecorder=null;v.pause();v.muted=true;}
+   const playPromise=v.play();await playPromise;
+   const timeout=Date.now()+2500;
+   while((!stream.getVideoTracks().length||!stream.getAudioTracks().length)&&Date.now()<timeout)await delay(70);
+   if(!stream.getVideoTracks().length)throw Error('No se capturó pista de video.');
+   if(!stream.getAudioTracks().length)throw Error('No se detectó pista de audio.');
+   recorder=new MediaRecorder(stream,{mimeType:candidate.mime,videoBitsPerSecond:targetRate(candidate.scale),audioBitsPerSecond:112000});
+   activeRecorder=recorder;
+   const done=new Promise((resolve,reject)=>{
+     recorder.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};
+     recorder.onerror=e=>reject(Error(e.error?.message||'Error en MediaRecorder'));
+     recorder.onstop=resolve;
+   });
+   for(const [evt,fn] of events)v.addEventListener(evt,fn);
+   recordingStart=performance.now();recorder.start(1000);
+   ticker=setInterval(()=>{
+     const f=clip?Math.min(1,Math.max(0,(v.currentTime-clip.start)/clip.length)):Math.min(1,v.currentTime/v.duration);
+     progress(((index+f)/total)*87,`${clip?'Prueba breve':'Codificando'} ${index+1}/${total}: ${candidate.name}`,`${v.currentTime.toFixed(1)} s · ${Math.round(targetRate(candidate.scale)/1000)} kbps solicitados · pausas ${telemetry.stalls}`);
+   },350);
+   await new Promise((resolve,reject)=>{
+     const limit=Date.now()+Math.max(30000,v.duration*3600);
+     const timer=setInterval(()=>{
+       if(aborted){telemetry.stopReason='cancelado';clearInterval(timer);resolve();}
+       else if(v.ended||v.currentTime>=(clip?clip.start+clip.length-.08:v.duration-.12)){
+         telemetry.stopReason='fin de medio';clearInterval(timer);resolve();
+       }else if(recorder.state==='inactive'){
+         telemetry.stopReason='codificador inactivo';clearInterval(timer);reject(Error('El codificador se detuvo antes de tiempo.'));
+       }else if(Date.now()>limit){clearInterval(timer);reject(Error('Se agotó el plazo de reproducción.'));}
+     },110);
+   });
+   if(aborted)throw Error('Proceso cancelado');
+   telemetry.elapsedWallMs=performance.now()-recordingStart;
+   telemetry.lastMediaTime=v.currentTime;
+   // Detener inmediatamente: agregar tiempo artificial al final genera duraciones erróneas.
+   if(recorder.state==='paused')onResume();
+   if(recorder.state!=='inactive')recorder.stop();
+   await done;
+   const blob=new Blob(chunks,{type:recorder.mimeType||candidate.mime});
+   if(blob.size<1500)throw Error('Archivo de salida vacío.');
+   progress((index+.94)/total*87,'Verificando integridad…');
+   let meta;
+   try{meta=await inspect(blob,clip?.length??source.duration);}
+   catch(err){throw Error((err.message||String(err))+` [captura ${(telemetry.elapsedWallMs/1000).toFixed(2)} s, pausas ${telemetry.stalls}, tiempo pausado ${(telemetry.pausedMs/1000).toFixed(2)} s]`);}
+   const audit=clip?{videoFrames:null,audioPresent:null,format:'sample'}:await auditContainer(blob);
+   const expected=sourceAudit?.videoFrames,observed=audit.videoFrames;
+   if(!clip&&expected!=null&&observed!=null){
+      const delta=Math.abs(observed-expected),tol=Math.max(2,Math.ceil(expected*.01));
+      if(delta>tol)throw Error(`Cuadros perdidos o agregados: original ${expected}, resultado ${observed} (máximo ${tol}).`);
+   }else if(!clip)throw Error('No fue posible verificar fotogramas: candidato descartado.');
+   if(!clip&&audit.audioPresent===false)throw Error('La salida no contiene audio.');
+   return {...candidate,blob,bytes:blob.size,meta,audit,telemetry,bitrate:targetRate(candidate.scale)};
+ }finally{
+   clearInterval(ticker);
+   for(const [evt,fn] of events)v.removeEventListener(evt,fn);
+   try{if(recorder?.state!=='inactive')recorder?.stop();}catch(_){}
+   try{stream.getTracks().forEach(t=>t.stop());}catch(_){}
+   activeRecorder=null;v.pause();v.playbackRate=1;v.muted=true;
+ }
 }
 async function decodedVideo(blob){const v=document.createElement('video'),url=URL.createObjectURL(blob);v.src=url;v.preload='auto';v.muted=true;v.playsInline=true;try{if(v.readyState<1)await eventWait(v,'loadedmetadata');return {v,url};}catch(e){URL.revokeObjectURL(url);throw e;}}
 function framePixels(v,canvas,ctx,w=256){let h=Math.round(w*v.videoHeight/v.videoWidth);canvas.width=w;canvas.height=h;ctx.drawImage(v,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
@@ -192,15 +234,15 @@ async function qualityMeasure(blob,clip=null){const a=await decodedVideo(inputFi
  }finally{for(const {v,url} of [a,b]){v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}}
 }
 function addRow(r){const tr=document.createElement('tr');const cells=[r.name+(r.label?' · '+r.label:''),r.bytes?fmt(r.bytes):'—',r.score?`${r.score.ssim.toFixed(4)}`:'—',r.score?`${r.score.psnr.toFixed(1)} dB`:'—',r.audit?.videoFrames??'—',r.verdict||'—'];for(const val of cells){const td=document.createElement('td');td.textContent=val;tr.appendChild(td);}if(r.verdict==='Seleccionado')tr.className='winning';else if(r.verdict?.startsWith('Rechazado'))tr.className='rejected';$('benchmarkRows').appendChild(tr);}
-function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab08_informe.json';a.click();};}
+function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab085_informe.json';a.click();};}
 async function scoreAndRecord(candidate,index,total,results,clip=null){
  try{const r=await encode(candidate,index,total,clip);progress(87+(index/total)*12,'Midiendo similitud…');r.score=await qualityMeasure(r.blob,clip);r.verdict=r.score.ssim>=Number($('qualityTarget').value)?'Cumple umbral muestral':'Rechazado: similitud insuficiente';results.push(r);return r;}
  catch(e){if(aborted)throw e;results.push({...candidate,error:String(e.message||e),verdict:'Rechazado: error'});return null;}
 }
-function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null};}
+function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null,telemetry:r.telemetry??null};}
 function showAttempts(results){$('benchmarkRows').replaceChildren();results.forEach(addRow);visible('resultBox',true);}
 function writeAttemptReport(mode,threshold,results,pilots,winner=null){
- saveReport({app:'NovaShrink Lab',version:'0.8.2',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR sobre muestras de fotogramas: no demuestra equivalencia visual. El motor MediaRecorder puede perder cuadros. Cada resultado final requiere auditoría.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
+ saveReport({app:'NovaShrink Lab',version:'0.8.5',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR sobre muestras de fotogramas: no demuestra equivalencia visual. El motor MediaRecorder puede perder cuadros. Cada resultado final requiere auditoría.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
 }
 async function run(){
  if(working||!inputFile)return;
@@ -210,7 +252,11 @@ async function run(){
   const available=selectedCodecs();if(!available.length)throw Error('No hay codificadores compatibles.');
   if(mode==='fast'){
    const picked={...principal(),scale:($('modeSelect').value==='small'?.62:1),label:'Modo rápido'};
-   await scoreAndRecord(picked,0,1,results);
+   const first=await scoreAndRecord(picked,0,2,results);
+   if(!first || first.score?.ssim<Number($('qualityTarget').value)){
+     const backup=supported.find(c=>c.key==='vp8')||supported.find(c=>c.key==='h264');
+     if(backup&&backup.key!==picked.key)await scoreAndRecord({...backup,scale:.85,label:'Alternativa automática'},1,2,results);
+   }
   }else if(mode==='smart'){
    const seconds=Math.min(7,Math.max(2.5,source.duration*.16));
    const clip={start:Math.max(0,Math.min(source.duration-seconds-.3,source.duration*.36)),length:seconds};
@@ -256,7 +302,7 @@ async function run(){
   winner=valid[0];
   if(!winner)throw Error(`Ningún resultado superó la auditoría y SSIM ${threshold.toFixed(2)}. Revisá la tabla de intentos y el JSON; el archivo original no se modifica.`);
   winner.verdict='Seleccionado';
-  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_081_${winner.key}.${winner.extension}`;
+  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_085_${winner.key}.${winner.extension}`;
   $('downloadLink').href=resultURL;$('downloadLink').download=filename;
   $('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
   const saving=(1-winner.bytes/inputFile.size)*100;$('reduction').textContent=`${saving>=0?'-':'+'}${Math.abs(saving).toFixed(1)}%`;
