@@ -25,3 +25,18 @@ Subir a la **raíz** de `umiprint34-dev/novashrink-web` `index.html`, `app.js`, 
 1. Cargar `test_sample.mp4`, comprimir y escuchar salida.
 2. Con el video original de 58,64 s, comprobar duración completa, sonido, resolución y fotogramas.
 3. Comparar contra codificación AV1 **a calidad equivalente**. Una diferencia de MB, por sí sola, no demuestra mejor compresión.
+
+
+## Actualización 0.6.1 — Zstandard
+
+- Elegí primero **Comprimir resultado con Zstandard** una vez generado el video.
+- Nivel inicial recomendado 3; disponibles 3, 9, 15 y 19. Si un nivel falla, se reintenta automáticamente con niveles menores hasta 1.
+- Antes de ofrecer descarga se verifica por descompresión y comparación exacta de bytes.
+- Si el archivo .zst no es menor que el WebM, se conserva el WebM. No se garantiza ahorro.
+- La herramienta **Descomprimir** solo acepta archivos `.zst` existentes y valida su cabecera.
+- Límite de seguridad web: 96 MiB por operación ZSTD. Aun así equipos con poca RAM pueden fallar.
+- Dependencia: la biblioteca zstd-wasm se obtiene desde jsDelivr al pulsar el botón; requiere conexión en la primera carga.
+- Esta versión no cambia el codificador de video ni incorpora un modelo de IA.
+
+### Despliegue GitHub Pages
+Subí `index.html`, `app.js`, `styles.css`, `zstd.js`, `README.md` y `.nojekyll` a la raíz del repositorio, reemplazando versiones anteriores. Recargá con Ctrl+F5.

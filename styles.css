@@ -3,3 +3,11 @@
 .zstd-panel{margin-top:18px;border:1px solid #28625e;padding:18px;border-radius:13px;background:#0c242a}.zstd-panel .panel-heading{margin-bottom:8px}.zstd-panel .secondary-button{width:100%;margin:8px 0}.zstd-panel input[type=file]{max-width:100%;padding:10px 0;color:#c5deea}.zstd-panel .download-button{margin:12px 0}.zstd-panel p{overflow-wrap:anywhere}
 
 .lab-config{border:1px solid #30546a;border-radius:13px;background:#0c2333;padding:18px 18px 6px;margin-bottom:20px}.checkbox-line{display:flex;gap:10px;align-items:center;font-weight:700;font-size:13px}.checkbox-line input{accent-color:var(--teal);height:18px;width:18px}.table-scroll{overflow-x:auto;margin:12px 0}.comparison{border-collapse:collapse;width:100%;font-size:11px;min-width:440px}.comparison th,.comparison td{text-align:left;border-bottom:1px solid #284153;padding:9px 5px}.comparison th{color:#a8bfd1}.comparison .winning{color:#67e8c7;font-weight:800}.comparison .rejected{color:#ffba9f}.comparison td{white-space:nowrap}.result-box #reportButton{width:100%;margin:9px 0 0}.panel-heading .step{flex-shrink:0}
+
+/* 0.6.1: make candidate report readable instead of visually colliding with the download link */
+.table-scroll{max-width:100%;overflow-x:auto;overflow-y:visible;margin:18px 0 20px;padding-bottom:8px;border:1px solid #284153;border-radius:10px}
+.comparison{min-width:520px;width:100%;border-spacing:0}
+.comparison th,.comparison td{padding:10px 12px;white-space:nowrap}
+.comparison thead{background:#142f42}
+.result-box #downloadLink{margin-top:16px;position:relative;z-index:1}
+@media(max-width:580px){.comparison{min-width:520px}}

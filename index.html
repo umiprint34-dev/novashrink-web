@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#08111f">
   <meta name="description" content="NovaShrink Web: comprime videos en tu navegador sin subirlos a servidores.">
-  <title>NovaShrink Lab 0.6 — Laboratorio de compresión</title>
-  <link rel="stylesheet" href="styles.css">
+  <title>NovaShrink Lab 0.6.1 — Laboratorio de compresión</title>
+  <link rel="stylesheet" href="styles.css?v=061">
 </head>
 <body>
   <div class="shell">
@@ -60,17 +60,17 @@
           </div>
           <section id="zstdPanel" class="zstd-panel hidden" aria-label="Segunda compresión con Zstandard">
             <div class="panel-heading"><span class="step">03</span><h2>Segunda capa: Zstandard</h2></div>
-            <p class="setting-note">Primero descargá o conservá el video generado. Después probá ZSTD sobre ese mismo resultado, sin pérdida adicional de calidad.</p>
-            <div class="field"><label for="zstdLevel">Intensidad ZSTD</label><select id="zstdLevel"><option value="3">Rápida (3)</option><option value="9">Alta (9)</option><option value="15" selected>Muy alta (15)</option><option value="19">Extrema (19, lenta)</option><option value="22">Máxima (22, muy lenta y exigente)</option></select></div>
+            <p class="setting-note">Después de generar el video, pulsá «Comprimir resultado con Zstandard». Si falla un nivel exigente, NovaShrink probará niveles inferiores. El WebM se conserva siempre.</p>
+            <div class="field"><label for="zstdLevel">Intensidad ZSTD</label><select id="zstdLevel"><option value="3" selected>Recomendada (3)</option><option value="9">Alta (9)</option><option value="15">Muy alta (15)</option><option value="19">Extrema (19, lenta)</option></select></div>
             <button id="zstdCompress" class="secondary-button" type="button">Comprimir resultado con Zstandard</button>
             <p class="setting-note" id="zstdStatus" aria-live="polite">ZSTD es opcional: el archivo WebM seguirá disponible.</p>
             <div id="zstdResult" class="hidden"><p id="zstdStats"></p><a id="zstdDownload" class="download-button" download>↓ Descargar .webm.zst</a></div>
           </section>
           <section class="zstd-panel" aria-label="Recuperar archivos Zstandard">
-            <div class="panel-heading"><span class="step">04</span><h2>Recuperar un archivo .zst</h2></div>
+            <div class="panel-heading"><span class="step">04</span><h2>Descomprimir archivo .zst existente</h2></div>
             <input type="file" id="zstdInput" accept=".zst,.webm.zst">
             <button id="zstdRestore" type="button" class="secondary-button">Descomprimir Zstandard</button>
-            <p class="setting-note" id="zstdRestoreStatus" aria-live="polite">Recupera exactamente el WebM de la primera etapa.</p>
+            <p class="setting-note" id="zstdRestoreStatus" aria-live="polite">Solo para archivos .zst que hayas comprimido anteriormente. No selecciones el WebM original aquí.</p>
             <a id="zstdRestoreDownload" class="download-button hidden" download>↓ Descargar archivo recuperado</a>
           </section>
           <div id="errorBox" class="error-box hidden" role="alert"></div>
@@ -82,13 +82,13 @@
             <div class="guide-step"><span>3</span><div><strong>Descargá</strong><p>Descargá el mejor candidato que cumpla el umbral de similitud.</p></div></div>
           </section>
           <section class="info-card"><span>🔒</span><div><strong>100% local</strong><p>El archivo no se envía a nuestros servidores. Podés incluso usar esta página sin conexión después de cargarla.</p></div></section>
-          <section class="disclaimer"><strong>Versión experimental 0.6</strong><p>Zstandard se carga de un proveedor externo solo al solicitarlo, por lo que la primera carga requiere Internet. La conversión tarda al menos lo mismo que la duración del video. Si el navegador no detecta audio o no puede verificar el archivo final, bloqueará la descarga. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción objetivo de 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
+          <section class="disclaimer"><strong>Versión experimental 0.6.1</strong><p>Zstandard se carga de un proveedor externo solo al solicitarlo, por lo que la primera carga requiere Internet. La conversión tarda al menos lo mismo que la duración del video. Si el navegador no detecta audio o no puede verificar el archivo final, bloqueará la descarga. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción objetivo de 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
         </aside>
       </div>
     </main>
-    <footer>NovaShrink Lab 0.6 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
+    <footer>NovaShrink Lab 0.6.1 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
   </div>
-  <script src="app.js" defer></script>
-  <script type="module" src="zstd.js"></script>
+  <script src="app.js?v=061" defer></script>
+  <script type="module" src="zstd.js?v=061"></script>
 </body>
 </html>

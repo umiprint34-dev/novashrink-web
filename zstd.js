@@ -1,71 +1,94 @@
-// NovaShrink 0.5 — segunda capa opcional sin pérdida; no altera el WebM.
-// La dependencia WebAssembly se carga bajo demanda desde jsDelivr.
+// NovaShrink Lab 0.6.1 — etapa opcional y reversible Zstandard.
+// ZSTD comprime bytes ya codificados; no garantiza ahorro sobre WebM/VP9.
 const $ = id => document.getElementById(id);
-let libraryPromise=null, packedURL=null, restoredURL=null;
+let libraryPromise = null, packedURL = null, restoredURL = null;
+const fmt = n => (n / (1024 * 1024)).toFixed(2) + ' MiB';
+const maxBytes = 96 * 1024 * 1024; // espacio de seguridad para memoria WASM del navegador
+const MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+const pause = () => new Promise(resolve => setTimeout(resolve, 70));
+function revoke(url){if(url) URL.revokeObjectURL(url);}
+function hasZstdHeader(bytes){return bytes.length>=4 && MAGIC.every((b,i)=>bytes[i]===b);}
+function setStatus(id, msg){$(id).textContent = msg;}
+function explainError(e){
+ const msg=String(e?.message || e);
+ if(/code -10|memory|alloc|rangeerror|out of bounds/i.test(msg)) return 'Zstandard no pudo reservar memoria o procesar el archivo con este nivel. Probamos niveles inferiores automáticamente cuando es posible. Si persiste, usá el WebM original o un video más pequeño. Detalle: '+msg;
+ return msg;
+}
 async function getZstd(){
-  if (!libraryPromise) libraryPromise=(async()=>{
-    const mod=await import('https://cdn.jsdelivr.net/npm/@bokuweb/zstd-wasm@0.0.27/+esm');
-    await mod.init();
-    return mod;
-  })().catch(e=>{libraryPromise=null;throw e;});
-  return libraryPromise;
+ if(!libraryPromise){libraryPromise=(async()=>{
+   const mod=await import('https://cdn.jsdelivr.net/npm/@bokuweb/zstd-wasm@0.0.27/+esm');
+   await mod.init();
+   if(typeof mod.compress!=='function'||typeof mod.decompress!=='function')throw Error('Biblioteca ZSTD incompleta.');
+   return mod;
+ })().catch(err=>{libraryPromise=null;throw err;});}
+ return libraryPromise;
 }
-const fmt=n=>(n/1024/1024).toFixed(2)+' MiB';
-function removeUrl(url){if(url)URL.revokeObjectURL(url);}
+function equal(a,b){if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;}
+function cleanCompression(){revoke(packedURL);packedURL=null;$('zstdResult').classList.add('hidden');}
 window.addEventListener('novashrink:clear',()=>{
-  $('zstdPanel').classList.add('hidden');$('zstdResult').classList.add('hidden');
-  $('zstdStatus').textContent='ZSTD es opcional: el archivo WebM seguirá disponible.';
-  removeUrl(packedURL);packedURL=null;
+ $('zstdPanel').classList.add('hidden');cleanCompression();
+ setStatus('zstdStatus','ZSTD es opcional: el archivo WebM seguirá disponible.');
 });
-window.addEventListener('novashrink:ready',()=>{$('zstdPanel').classList.remove('hidden');});
-const maxBytes=250*1024*1024;
-async function arraysMatch(a,b){
- if(a.byteLength!==b.byteLength)return false;
- for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
- return true;
+window.addEventListener('novashrink:ready',()=>{$('zstdPanel').classList.remove('hidden');cleanCompression();});
+function retryLevels(requested){
+ // Siempre comienza por el nivel solicitado, luego intenta niveles progresivamente menos exigentes.
+ const levels=[requested, ...[9,6,3,1].filter(l=>l<requested)];
+ return [...new Set(levels)];
 }
-$('zstdCompress').addEventListener('click',async()=>{
- const btn=$('zstdCompress'), state=$('zstdStatus'), video=window.NovaShrinkVideo;
- if(!video?.blob)return;
- btn.disabled=true; $('zstdResult').classList.add('hidden'); removeUrl(packedURL);packedURL=null;
+$('zstdCompress').addEventListener('click', async()=>{
+ const button=$('zstdCompress'), video=window.NovaShrinkVideo;
+ if(!video?.blob){setStatus('zstdStatus','Primero generá un video con NovaShrink.');return;}
+ button.disabled=true; cleanCompression();
  try{
-  if(video.blob.size>maxBytes)throw Error('Por seguridad de memoria, esta edición limita ZSTD a 250 MiB. Descargá el video sin ZSTD.');
-  state.textContent='Cargando Zstandard WASM…';await new Promise(r=>setTimeout(r,30));
+  if(video.blob.size>maxBytes) throw Error(`Esta versión web limita Zstandard a ${fmt(maxBytes)} para evitar bloqueos de memoria. Podés descargar el WebM normal.`);
+  setStatus('zstdStatus','Cargando Zstandard…'); await pause();
   const zstd=await getZstd();
   const bytes=new Uint8Array(await video.blob.arrayBuffer());
-  state.textContent='Comprimiendo con ZSTD. No cierres la pestaña…';await new Promise(r=>setTimeout(r,70));
-  const packed=zstd.compress(bytes,Number($('zstdLevel').value));
-  state.textContent='Verificando recuperación exacta…';await new Promise(r=>setTimeout(r,70));
-  const unpacked=zstd.decompress(packed);
-  if(!(await arraysMatch(bytes,unpacked)))throw Error('La comprobación sin pérdida falló. Se descartó el archivo ZSTD.');
-  const change=(1-packed.byteLength/bytes.byteLength)*100;
-  if(packed.byteLength>=bytes.byteLength){
-    state.textContent=`ZSTD no ahorró espacio (${fmt(bytes.length)} → ${fmt(packed.length)}). Conservamos el WebM original; no se genera un archivo mayor.`;
-    return;
+  const selected=Number($('zstdLevel').value);
+  if(!Number.isInteger(selected)||selected<1||selected>19)throw Error('Nivel ZSTD fuera del intervalo permitido (1–19).');
+  const attempts=retryLevels(selected);let packed=null,applied=null,lastError=null;
+  for(const level of attempts){
+   setStatus('zstdStatus',`Probando Zstandard nivel ${level}…`);await pause();
+   try{
+    const candidate=zstd.compress(bytes,level);
+    if(!(candidate instanceof Uint8Array) || !hasZstdHeader(candidate))throw Error('ZSTD devolvió un archivo inválido.');
+    setStatus('zstdStatus',`Verificando recuperación exacta (nivel ${level})…`);await pause();
+    const restored=zstd.decompress(candidate);
+    if(!equal(bytes,restored))throw Error('No se recuperan los mismos bytes.');
+    packed=candidate;applied=level;break;
+   }catch(e){lastError=e;await pause();}
+  }
+  if(!packed)throw Error(`Fallaron ${attempts.length} intentos (${attempts.join(', ')}). ${explainError(lastError)}`);
+  const saving=100*(1-packed.length/bytes.length);
+  if(packed.length>=bytes.length){
+   setStatus('zstdStatus',`Zstandard nivel ${applied} funcionó, pero no ahorró espacio (${fmt(bytes.length)} → ${fmt(packed.length)}). Conservamos el WebM. No hace falta descargar un .zst mayor.`);
+   return;
   }
   packedURL=URL.createObjectURL(new Blob([packed],{type:'application/zstd'}));
-  $('zstdDownload').href=packedURL;
-  $('zstdDownload').download=video.name+'.zst';
-  $('zstdStats').textContent=`${fmt(bytes.length)} → ${fmt(packed.length)} · ahorro ZSTD: ${change.toFixed(2)}%. Integridad comprobada byte por byte.`;
-  state.textContent='Segunda compresión finalizada. El video original comprimido también sigue disponible.';
+  $('zstdDownload').href=packedURL;$('zstdDownload').download=video.name+'.zst';
+  $('zstdStats').textContent=`Nivel utilizado: ${applied}. ${fmt(bytes.length)} → ${fmt(packed.length)} · ahorro adicional ${saving.toFixed(3)}%. Recuperación exacta verificada byte por byte.`;
   $('zstdResult').classList.remove('hidden');
- }catch(e){state.textContent='No se pudo aplicar Zstandard: '+(e.message||String(e));}
- finally{btn.disabled=false;}
+  setStatus('zstdStatus','Zstandard completado. El archivo WebM original continúa disponible.');
+ }catch(e){setStatus('zstdStatus','No se pudo comprimir con Zstandard: '+explainError(e));}
+ finally{button.disabled=false;}
 });
 $('zstdRestore').addEventListener('click',async()=>{
- const f=$('zstdInput').files[0],btn=$('zstdRestore'),state=$('zstdRestoreStatus');
- if(!f){state.textContent='Seleccioná primero un archivo .zst';return;}
- btn.disabled=true; removeUrl(restoredURL);restoredURL=null;$('zstdRestoreDownload').classList.add('hidden');
+ const file=$('zstdInput').files[0], button=$('zstdRestore');
+ if(!file){setStatus('zstdRestoreStatus','Seleccioná un archivo .zst antes de pulsar Descomprimir.');return;}
+ button.disabled=true;revoke(restoredURL);restoredURL=null;$('zstdRestoreDownload').classList.add('hidden');
  try{
-  if(f.size>maxBytes)throw Error('Este archivo supera el límite de 250 MiB de esta versión.');
-  state.textContent='Descomprimiendo Zstandard…';await new Promise(r=>setTimeout(r,40));
-  const zstd=await getZstd();const out=zstd.decompress(new Uint8Array(await f.arrayBuffer()));
-  const name=f.name.replace(/\.zst$/i,'');
-  if(name===f.name)throw Error('El archivo debe tener extensión .zst');
-  restoredURL=URL.createObjectURL(new Blob([out],{type:name.endsWith('.webm')?'video/webm':'application/octet-stream'}));
+  if(!/\.zst$/i.test(file.name))throw Error('El archivo debe terminar en .zst.');
+  if(file.size>maxBytes)throw Error(`El archivo supera el límite de seguridad de ${fmt(maxBytes)}.`);
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  if(!hasZstdHeader(bytes))throw Error('El archivo seleccionado no tiene encabezado Zstandard. No selecciones un .webm aquí: este botón es solo para .zst.');
+  setStatus('zstdRestoreStatus','Recuperando archivo Zstandard…');await pause();
+  const zstd=await getZstd();const output=zstd.decompress(bytes);
+  const name=file.name.replace(/\.zst$/i,'');
+  restoredURL=URL.createObjectURL(new Blob([output],{type:/\.webm$/i.test(name)?'video/webm':'application/octet-stream'}));
   $('zstdRestoreDownload').href=restoredURL;$('zstdRestoreDownload').download=name;
-  $('zstdRestoreDownload').classList.remove('hidden');state.textContent='Archivo recuperado: '+fmt(out.length);
- }catch(e){state.textContent='Error al recuperar archivo: '+(e.message||String(e));}
- finally{btn.disabled=false;}
+  $('zstdRestoreDownload').classList.remove('hidden');
+  setStatus('zstdRestoreStatus',`Archivo recuperado correctamente: ${fmt(output.length)}. Descargalo con el botón de abajo.`);
+ }catch(e){setStatus('zstdRestoreStatus','No se pudo recuperar el archivo .zst: '+explainError(e));}
+ finally{button.disabled=false;}
 });
-window.addEventListener('beforeunload',()=>{removeUrl(packedURL);removeUrl(restoredURL)});
+window.addEventListener('beforeunload',()=>{revoke(packedURL);revoke(restoredURL);});
