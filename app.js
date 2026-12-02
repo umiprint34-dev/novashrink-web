@@ -1,92 +1,127 @@
 'use strict';
-/* NovaShrink Web 0.4: no server. Real-time capture from the original media element
-   keeps its A/V timeline together. Compression does NOT use AI or AV1. */
+// NovaShrink Lab 0.6 — browser-native codec laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
-const video=$('sourceVideo'), fileInput=$('fileInput'), start=$('startButton');
-let file=null, inputURL=null, outputURL=null, recording=false, cancel=false;
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const size=n=>{let i=0;while(n>=1024&&i<3){n/=1024;i++}return `${n.toFixed(i?1:0)} ${['B','KB','MB','GB'][i]}`;};
-const show=(id,on=true)=>$(id).classList.toggle('hidden',!on);
-const status=(p,msg,hint='')=>{$('progressBar').style.width=Math.min(100,Math.max(0,p))+'%';$('percentage').textContent=Math.round(p)+'%';$('statusText').textContent=msg;if(hint)$('statusHint').textContent=hint;};
-const err=msg=>{$('errorBox').textContent=msg;show('errorBox');};
-const codecs=[{mime:'video/webm;codecs=vp9,opus',ext:'webm',name:'VP9 + Opus'}, {mime:'video/webm;codecs=vp8,opus',ext:'webm',name:'VP8 + Opus'}, {mime:'video/webm',ext:'webm',name:'WebM'}, {mime:'video/mp4;codecs=avc1.42E01E,mp4a.40.2',ext:'mp4',name:'H.264 + AAC'}];
-const codec=typeof MediaRecorder==='undefined'?null:codecs.find(c=>MediaRecorder.isTypeSupported(c.mime));
-$('featureStatus').textContent=codec?`${codec.name} disponible`:'Sin codificador compatible';
-$('codecNote').textContent=codec?`Formato: ${codec.name}. Se conserva la resolución, frecuencia y sincronía originales en la medida que lo permite el navegador.`:'Usá Chrome o Edge de escritorio actualizado.';
-function resetResult(){if(outputURL)URL.revokeObjectURL(outputURL);outputURL=null;show('resultBox',false);}
-function waitFor(el,event,ms=14000){return new Promise((resolve,reject)=>{const t=setTimeout(()=>done(new Error('Tiempo agotado esperando '+event)),ms);function done(e){clearTimeout(t);el.removeEventListener(event,ok);el.removeEventListener('error',bad);e?reject(e):resolve();}function ok(){done();}function bad(){done(new Error('No se pudo reproducir el archivo'));}el.addEventListener(event,ok,{once:true});el.addEventListener('error',bad,{once:true});});}
-function reset(){if(recording)return;resetResult();if(inputURL)URL.revokeObjectURL(inputURL);inputURL=null;file=null;fileInput.value='';video.pause();video.removeAttribute('src');video.load();show('dropzone');show('fileInfo',false);show('sourceVideo',false);show('errorBox',false);start.disabled=true;}
-async function select(f){if(recording||!f)return;reset();file=f;inputURL=URL.createObjectURL(f);video.src=inputURL;video.muted=true;video.controls=true;$('fileName').textContent=f.name;$('fileMeta').textContent='Analizando…';show('dropzone',false);show('fileInfo');show('sourceVideo');try{if(video.readyState<1)await waitFor(video,'loadedmetadata');if(!isFinite(video.duration)||video.duration<=0)throw new Error('Este archivo no informa una duración válida.');$('fileMeta').textContent=`${size(f.size)} · ${video.duration.toFixed(2)} s · ${video.videoWidth}×${video.videoHeight}`;start.disabled=!codec||!video.captureStream;if(!video.captureStream)throw new Error('Este navegador no permite capturar video y audio sincronizados. Usá Chrome o Edge en computadora.');}catch(e){err(e.message);start.disabled=true;}}
-fileInput.addEventListener('change',e=>select(e.target.files[0]));
-$('chooseButton').addEventListener('click',e=>{e.stopPropagation();fileInput.click()});
-$('dropzone').addEventListener('click',()=>fileInput.click());
-$('dropzone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fileInput.click();}});
-for(const kind of ['dragenter','dragover','dragleave','drop'])$('dropzone').addEventListener(kind,e=>{e.preventDefault();$('dropzone').classList.toggle('drag',kind==='dragenter'||kind==='dragover');if(kind==='drop')select([...e.dataTransfer.files].find(f=>/\.(mp4|webm|mov|mkv)$/i.test(f.name)||f.type.startsWith('video/')));});
-$('clearButton').addEventListener('click',reset);
-$('cancelButton').addEventListener('click',()=>{cancel=true;video.pause();$('cancelButton').disabled=true;status(0,'Cancelando…')});
-function bitrates(){const w=video.videoWidth,h=video.videoHeight;const fps=30;const factor={small:0.047,balanced:0.082,quality:0.14}[$('modeSelect').value];return Math.round(Math.max(170000,Math.min(12000000,w*h*fps*factor)));}
-async function validate(blob,expectedSeconds,expectAudio){
-  const url=URL.createObjectURL(blob),test=document.createElement('video');test.preload='auto';test.muted=true;test.playsInline=true;test.src=url;
-  try{
-    if(test.readyState<1)await waitFor(test,'loadedmetadata',16000);
-    // Chrome MediaRecorder WebM often reports Infinity until a seek determines its end.
-    let duration=test.duration;
-    if(!isFinite(duration)){
-      const seek=waitFor(test,'seeked',12000);test.currentTime=1e9;await seek;duration=test.currentTime;
-    }
-    if(!isFinite(duration)||duration<=0)throw new Error('No se pudo verificar la duración del archivo de salida. No se habilita la descarga.');
-    if(Math.abs(duration-expectedSeconds)>Math.max(1.6,expectedSeconds*0.025))throw new Error(`Archivo incompleto: original ${expectedSeconds.toFixed(2)} s, resultado ${duration.toFixed(2)} s. No se habilita la descarga.`);
-    const nearEnd=Math.max(0,expectedSeconds-1.4);
-    if(test.currentTime>nearEnd+0.3||test.currentTime<nearEnd-0.3){const seek=waitFor(test,'seeked',12000);test.currentTime=nearEnd;await seek;}
-    if(test.currentTime<nearEnd-0.4||test.readyState<2)throw new Error('No se pudo comprobar la decodificación del final del video.');
-    // Existence of an output audio track is checked when the API exposes it.
-    if(expectAudio && test.audioTracks && test.audioTracks.length===0)throw new Error('La salida perdió la pista de audio.');
-    return {duration,outputAudioConfirmed:!!(test.audioTracks&&test.audioTracks.length>0)};
-  }finally{test.pause();test.removeAttribute('src');test.load();URL.revokeObjectURL(url);}
+const source = $('sourceVideo');
+let inputFile=null,inputURL=null,resultURL=null,reportURL=null,working=false,aborted=false;
+let activeRecorder=null;
+window.NovaShrinkVideo={blob:null,name:null};
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const fmt=n=>{let u=0;while(n>=1024&&u<3){n/=1024;u++;}return `${n.toFixed(u?2:0)} ${['B','KiB','MiB','GiB'][u]}`;};
+const visible=(id,show=true)=>$(id).classList.toggle('hidden',!show);
+const progress=(pct,label,detail='')=>{$('progressBar').style.width=`${Math.max(0,Math.min(100,pct))}%`;$('percentage').textContent=`${Math.round(pct)}%`;$('statusText').textContent=label;$('statusHint').textContent=detail;};
+const failure=message=>{$('errorBox').textContent=message;visible('errorBox',true);};
+const supported=[
+ {key:'vp9',name:'VP9 + Opus',mime:'video/webm;codecs=vp9,opus',extension:'webm'},
+ {key:'vp8',name:'VP8 + Opus',mime:'video/webm;codecs=vp8,opus',extension:'webm'},
+ {key:'webm',name:'WebM (navegador)',mime:'video/webm',extension:'webm'},
+ {key:'h264',name:'H.264 + AAC',mime:'video/mp4;codecs=avc1.42E01E,mp4a.40.2',extension:'mp4'}
+].filter(c=>typeof MediaRecorder!=='undefined'&&MediaRecorder.isTypeSupported(c.mime));
+const selectedCodecs=()=>{
+ const main=supported.find(c=>c.key==='vp9')||supported[0];if(!main)return [];
+ if(!$('labToggle').checked)return [{...main,scale:1}];
+ const extras=supported.filter(c=>c.key!=='webm'&&c.key!==main.key).slice(0,2);
+ return [{...main,scale:.72},{...main,scale:1},...extras.map(c=>({...c,scale:1}))].slice(0,4);
+};
+$('featureStatus').textContent=supported.length?supported.map(c=>c.name).join(' · '):'Sin codificador compatible';
+$('availableCodecs').textContent=supported.length?'Códecs disponibles: '+supported.map(c=>c.name).join(', '):'Necesitás Chrome o Edge en computadora con MediaRecorder.';
+$('codecNote').textContent='Este laboratorio usa MediaRecorder y codificadores disponibles en tu navegador. No incluye AV1 ni IA neuronal propia.';
+function clearOutput(){if(resultURL)URL.revokeObjectURL(resultURL);if(reportURL)URL.revokeObjectURL(reportURL);resultURL=reportURL=null;window.NovaShrinkVideo={blob:null,name:null};window.dispatchEvent(new Event('novashrink:clear'));visible('resultBox',false);visible('zstdPanel',false);}
+function eventWait(el,ev,ms=15000){return new Promise((resolve,reject)=>{
+ let done=false;const timer=setTimeout(()=>finish(new Error('Se agotó el tiempo esperando '+ev)),ms);
+ function finish(error){if(done)return;done=true;clearTimeout(timer);el.removeEventListener(ev,ok);el.removeEventListener('error',bad);error?reject(error):resolve();}
+ function ok(){finish();}function bad(){finish(new Error('No se pudo decodificar el video'));}
+ el.addEventListener(ev,ok);el.addEventListener('error',bad);
+ });}
+function clearInput(){if(working)return;clearOutput();if(inputURL)URL.revokeObjectURL(inputURL);inputURL=null;inputFile=null;$('fileInput').value='';source.pause();source.removeAttribute('src');source.load();visible('dropzone');visible('fileInfo',false);visible('sourceVideo',false);visible('errorBox',false);$('startButton').disabled=true;}
+async function loadFile(f){if(!f||working)return;clearInput();inputFile=f;inputURL=URL.createObjectURL(f);source.src=inputURL;source.muted=true;source.controls=true;visible('dropzone',false);visible('fileInfo');visible('sourceVideo');$('fileName').textContent=f.name;$('fileMeta').textContent='Leyendo metadatos…';try{
+ if(source.readyState<1)await eventWait(source,'loadedmetadata');if(!Number.isFinite(source.duration)||source.duration<=0)throw Error('El archivo no declara una duración válida.');
+ $('fileMeta').textContent=`${fmt(f.size)} · ${source.duration.toFixed(2)} s · ${source.videoWidth}×${source.videoHeight}`;
+ if(typeof source.captureStream!=='function')throw Error('Este navegador no permite capturar video con audio. Usá Chrome/Edge en computadora.');
+ $('startButton').disabled=!supported.length;
+ }catch(e){failure(e.message);$('startButton').disabled=true;}}
+$('fileInput').addEventListener('change',e=>loadFile(e.target.files[0]));
+$('chooseButton').addEventListener('click',e=>{e.stopPropagation();$('fileInput').click();});
+$('dropzone').addEventListener('click',()=>$('fileInput').click());
+$('dropzone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fileInput').click();}});
+for(const kind of ['dragenter','dragover','dragleave','drop'])$('dropzone').addEventListener(kind,e=>{e.preventDefault();$('dropzone').classList.toggle('drag',kind==='dragenter'||kind==='dragover');if(kind==='drop')loadFile([...e.dataTransfer.files][0]);});
+$('clearButton').addEventListener('click',clearInput);
+$('cancelButton').addEventListener('click',()=>{aborted=true;source.pause();$('cancelButton').disabled=true;progress(0,'Cancelando…');});
+function targetRate(scale=1){const pixels=source.videoWidth*source.videoHeight;const base={small:.048,balanced:.085,quality:.145}[$('modeSelect').value]||.085;
+ return Math.max(150000,Math.min(14000000,Math.round(pixels*25*base*scale)));}
+async function seekTo(el,time){if(Math.abs(el.currentTime-time)<.03)return;const p=eventWait(el,'seeked',15000);el.currentTime=time;await p;}
+async function inspect(blob,durationExpected){
+ const video=document.createElement('video'),url=URL.createObjectURL(blob);video.src=url;video.muted=true;video.preload='auto';video.playsInline=true;
+ try{if(video.readyState<1)await eventWait(video,'loadedmetadata',20000);
+ let duration=video.duration;if(!Number.isFinite(duration)){const p=eventWait(video,'seeked',15000);video.currentTime=1e9;await p;duration=video.currentTime;}
+ if(!Number.isFinite(duration)||duration<=0)throw Error('Duración del resultado no verificable.');
+ const tolerance=Math.max(1.0,durationExpected*.018);if(Math.abs(duration-durationExpected)>tolerance)throw Error(`Resultado truncado: ${duration.toFixed(2)} s frente a ${durationExpected.toFixed(2)} s.`);
+ await seekTo(video,Math.max(.1,durationExpected-1.3));if(video.readyState<2)await eventWait(video,'loadeddata');
+ if(video.videoWidth!==source.videoWidth||video.videoHeight!==source.videoHeight)throw Error('Resolución del resultado distinta de la original.');
+ return {duration,width:video.videoWidth,height:video.videoHeight,audioStatus:'No verificable mediante HTMLVideoElement'};
+ }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
 }
-async function compress(){
- if(recording||!file||!codec)return;
- recording=true;cancel=false;start.disabled=true;show('statusBox');show('errorBox',false);resetResult();show('resultBox',false);$('cancelButton').disabled=false;
- const expected=video.duration;let stream=null,rec=null,tick=null;
+async function encode(candidate,index,total){
+ const v=source;v.pause();v.muted=false;await seekTo(v,0);
+ // After seeking, Chrome needs a frame before capturing.
+ if(v.readyState<2)await eventWait(v,'loadeddata',15000);
+ const stream=v.captureStream();let recorder=null,ticker=null;const chunks=[];
  try{
-  video.pause();video.controls=false;video.muted=false;
-  if(video.currentTime>0.01){const p=waitFor(video,'seeked');video.currentTime=0;await p;}
-  status(0,'Preparando captura…','Esta versión conserva el video completo y su audio; mantené la pestaña visible.');
-  stream=video.captureStream();
-  // Capture from the media element directly instead of a canvas; this keeps
-  // video and audio on the same timeline and avoids silent WebAudio tracks.
-  await video.play();
-  const limit=Date.now()+2500;
-  while(stream.getVideoTracks().length===0&&Date.now()<limit)await sleep(80);
-  if(stream.getVideoTracks().length===0)throw new Error('No fue posible capturar la pista de video.');
-  const audioCount=stream.getAudioTracks().length;
-  if(!audioCount)throw new Error('No se detectó audio en la fuente. Para evitar eliminar sonido accidentalmente, no se generará un archivo silencioso. Probá un MP4 con audio compatible en Chrome/Edge.');
-  const chunks=[];
-  rec=new MediaRecorder(stream,{mimeType:codec.mime,videoBitsPerSecond:bitrates(),audioBitsPerSecond:96000});
-  const done=new Promise((resolve,reject)=>{rec.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};rec.onerror=e=>reject(new Error('Error del codificador: '+(e.error?.message||'desconocido')));rec.onstop=resolve;});
-  // Start without pausing or seeking again: doing so can detach captured tracks.
-  rec.start(1000);
-  tick=setInterval(()=>{const p=video.currentTime/expected*100;status(Math.min(99,p),'Comprimiendo…',`${video.currentTime.toFixed(1)} / ${expected.toFixed(1)} s · ${codec.name} · audio detectado`);},300);
-  await new Promise((resolve,reject)=>{
-    const deadline=Date.now()+Math.max(25000, expected*3000+20000);
-    const watchdog=setInterval(()=>{
-      if(cancel||video.ended||video.currentTime>=expected-0.10){clearInterval(watchdog);resolve();}
-      else if(rec.state==='inactive'){clearInterval(watchdog);reject(new Error('La grabación se detuvo antes de terminar.'));}
-      else if(Date.now()>deadline){clearInterval(watchdog);reject(new Error('La reproducción tardó demasiado o se detuvo antes del final.'));}
-    },100);
-  });
-  if(cancel)throw new Error('Proceso cancelado.');
-  await sleep(350);if(rec.state!=='inactive')rec.stop();await done;
-  const output=new Blob(chunks,{type:rec.mimeType||codec.mime});if(output.size<1000)throw new Error('El codificador produjo un archivo vacío.');
-  status(99,'Verificando duración…','La descarga solo se habilita si el archivo conserva la duración completa.');
-  const validation=await validate(output,expected,true);
-  outputURL=URL.createObjectURL(output);$('downloadLink').href=outputURL;$('downloadLink').download=file.name.replace(/\.[^.]+$/,'')+'_NovaShrink_v04.'+codec.ext;
-  $('originalSize').textContent=size(file.size);$('compressedSize').textContent=size(output.size);
-  const pct=100*(1-output.size/file.size);$('reduction').textContent=(pct>=0?'-':'+')+Math.abs(pct).toFixed(1)+'%';$('reduction').style.color=pct>=0?'#65e3bb':'#ffab9b';
-  $('resultMessage').textContent=`Duración verificada: ${validation.duration.toFixed(2)} s / ${expected.toFixed(2)} s. Audio capturado (${audioCount} pista). ${pct>=0?'Reducción':'Aumento'}: ${Math.abs(pct).toFixed(1)}%. Esta versión no garantiza superioridad frente a AV1.`;
-  status(100,'Archivo validado');show('resultBox');
- }catch(e){err(e.message||String(e));status(0,'No se completó la compresión');}
- finally{clearInterval(tick);try{if(rec?.state!=='inactive')rec.stop()}catch{};try{stream?.getTracks().forEach(t=>t.stop())}catch{};video.pause();video.muted=true;video.controls=true;recording=false;start.disabled=!file||!codec;$('cancelButton').disabled=true;}
+ // Some browsers expose tracks only after playback starts. In that case refuse rather than silently omit audio.
+ const playPromise=v.play();await playPromise;
+ const timeout=Date.now()+2500;while((!stream.getVideoTracks().length||!stream.getAudioTracks().length)&&Date.now()<timeout)await delay(70);
+ if(!stream.getVideoTracks().length)throw Error('No se capturó pista de video.');
+ if(!stream.getAudioTracks().length)throw Error('No se detectó pista de audio: se evita una exportación silenciosa.');
+ recorder=new MediaRecorder(stream,{mimeType:candidate.mime,videoBitsPerSecond:targetRate(candidate.scale),audioBitsPerSecond:112000});activeRecorder=recorder;
+ const done=new Promise((resolve,reject)=>{recorder.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};recorder.onerror=e=>reject(Error(e.error?.message||'Error en MediaRecorder'));recorder.onstop=resolve;});
+ recorder.start(1000);
+ // Report progress using media time, not wall time.
+ ticker=setInterval(()=>progress(((index+Math.min(1,v.currentTime/v.duration))/total)*87,`Codificando ${index+1}/${total}: ${candidate.name}`,`${v.currentTime.toFixed(1)} / ${v.duration.toFixed(1)} s · ${Math.round(targetRate(candidate.scale)/1000)} kbps solicitados`),350);
+ await new Promise((resolve,reject)=>{const limit=Date.now()+Math.max(30000,v.duration*3600);const timer=setInterval(()=>{
+ if(aborted){clearInterval(timer);resolve();}else if(v.ended||v.currentTime>=v.duration-.12){clearInterval(timer);resolve();}
+ else if(recorder.state==='inactive'){clearInterval(timer);reject(Error('El codificador se detuvo antes de tiempo.'));}
+ else if(Date.now()>limit){clearInterval(timer);reject(Error('Se agotó el plazo de reproducción.'));}
+ },110);});
+ if(aborted)throw Error('Proceso cancelado');await delay(350);if(recorder.state!=='inactive')recorder.stop();await done;
+ const blob=new Blob(chunks,{type:recorder.mimeType||candidate.mime});if(blob.size<1500)throw Error('Archivo de salida vacío.');
+ progress((index+.94)/total*87,'Verificando integridad…');const meta=await inspect(blob,source.duration);
+ return {...candidate,blob,bytes:blob.size,meta,bitrate:targetRate(candidate.scale)};
+ }finally{clearInterval(ticker);try{if(recorder?.state==='recording')recorder.stop();}catch{};try{stream.getTracks().forEach(t=>t.stop());}catch{};activeRecorder=null;v.pause();v.muted=true;}
 }
-start.addEventListener('click',compress);
-window.addEventListener('beforeunload',()=>{if(outputURL)URL.revokeObjectURL(outputURL);if(inputURL)URL.revokeObjectURL(inputURL)});
+async function decodedVideo(blob){const v=document.createElement('video'),url=URL.createObjectURL(blob);v.src=url;v.preload='auto';v.muted=true;v.playsInline=true;try{if(v.readyState<1)await eventWait(v,'loadedmetadata');return {v,url};}catch(e){URL.revokeObjectURL(url);throw e;}}
+function framePixels(v,canvas,ctx,w=256){let h=Math.round(w*v.videoHeight/v.videoWidth);canvas.width=w;canvas.height=h;ctx.drawImage(v,0,0,w,h);return ctx.getImageData(0,0,w,h).data;}
+function metrics(a,b){const n=Math.min(a.length,b.length)/4;let sumA=0,sumB=0,mse=0,valsA=new Float64Array(n),valsB=new Float64Array(n);
+ for(let i=0,j=0;i<a.length&&i<b.length;i+=4,j++){const aa=.2126*a[i]+.7152*a[i+1]+.0722*a[i+2];const bb=.2126*b[i]+.7152*b[i+1]+.0722*b[i+2];valsA[j]=aa;valsB[j]=bb;sumA+=aa;sumB+=bb;mse+=(aa-bb)**2;}
+ const ma=sumA/n,mb=sumB/n;let va=0,vb=0,cov=0;for(let i=0;i<n;i++){let x=valsA[i]-ma,y=valsB[i]-mb;va+=x*x;vb+=y*y;cov+=x*y;}
+ va/=n;vb/=n;cov/=n;mse/=n;const c1=(.01*255)**2,c2=(.03*255)**2;
+ const ssim=((2*ma*mb+c1)*(2*cov+c2))/((ma*ma+mb*mb+c1)*(va+vb+c2));return {ssim,psnr:mse===0?99:10*Math.log10(255*255/mse)};}
+async function qualityMeasure(blob){const a=await decodedVideo(inputFile),b=await decodedVideo(blob),ca=document.createElement('canvas'),cb=document.createElement('canvas'),xa=ca.getContext('2d',{willReadFrequently:true}),xb=cb.getContext('2d',{willReadFrequently:true});let totalS=0,totalP=0,count=0;
+ try{const dur=Math.min(a.v.duration,b.v.duration);for(const frac of [.13,.31,.5,.69,.86]){
+ if(aborted)throw Error('Proceso cancelado');const t=Math.min(dur-1,Math.max(.2,dur*frac));await seekTo(a.v,t);await seekTo(b.v,t);
+ const x=framePixels(a.v,ca,xa);const y=framePixels(b.v,cb,xb);const m=metrics(x,y);totalS+=m.ssim;totalP+=m.psnr;count++;
+ }return {ssim:totalS/count,psnr:totalP/count,framesSampled:count};
+ }finally{for(const {v,url} of [a,b]){v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}}
+}
+function addRow(r){const tr=document.createElement('tr');const cells=[r.name+(r.scale!==1?' · bajo bitrate':''),r.bytes?fmt(r.bytes):'—',r.score?`${r.score.ssim.toFixed(4)}`:'—',r.score?`${r.score.psnr.toFixed(1)} dB`:'—',r.verdict||'—'];for(const val of cells){const td=document.createElement('td');td.textContent=val;tr.appendChild(td);}if(r.verdict==='Seleccionado')tr.className='winning';else if(r.verdict?.startsWith('Rechazado'))tr.className='rejected';$('benchmarkRows').appendChild(tr);}
+function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab06_informe.json';a.click();};}
+async function run(){if(working||!inputFile)return;working=true;aborted=false;$('startButton').disabled=true;clearOutput();visible('errorBox',false);visible('statusBox');$('cancelButton').disabled=false;$('benchmarkRows').replaceChildren();
+ const candidates=selectedCodecs(),threshold=Number($('qualityTarget').value);const results=[];let winner=null;
+ try{if(!candidates.length)throw Error('No hay codificadores compatibles.');
+ for(let i=0;i<candidates.length;i++){
+ if(aborted)throw Error('Proceso cancelado');try{const r=await encode(candidates[i],i,candidates.length);progress(87+(i/candidates.length)*12,'Comparando fotogramas…');r.score=await qualityMeasure(r.blob);r.verdict=r.score.ssim>=threshold?'Cumple umbral muestral':'Rechazado: similitud insuficiente';results.push(r);
+ }catch(e){if(aborted)throw e;results.push({...candidates[i],error:String(e.message||e),verdict:'Rechazado: error'});}
+ }
+ const valid=results.filter(r=>r.blob&&r.score?.ssim>=threshold);valid.sort((a,b)=>a.bytes-b.bytes);winner=valid[0];
+ if(!winner){results.forEach(addRow);throw Error(`Ningún candidato alcanzó SSIM ${threshold.toFixed(2)} en la muestra. No se ofrece un video de calidad insuficiente. Probá otro perfil o menor exigencia.`);}
+ winner.verdict='Seleccionado';results.forEach(addRow);
+ resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_06_${winner.key}.${winner.extension}`;
+ $('downloadLink').href=resultURL;$('downloadLink').download=filename;$('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
+ const saving=(1-winner.bytes/inputFile.size)*100;$('reduction').textContent=`${saving>=0?'-':'+'}${Math.abs(saving).toFixed(1)}%`;
+ $('resultMessage').textContent=`Mejor candidato: ${winner.name}. Duración: ${winner.meta.duration.toFixed(2)} s; pista de audio solicitada y capturada (presencia final no comprobable con esta API). SSIM muestral ${winner.score.ssim.toFixed(4)} / umbral ${threshold.toFixed(2)}. ${saving>=0?'Ahorro':'Aumento'} ${Math.abs(saving).toFixed(1)}%. Calidad perceptual y FPS exactos requieren auditoría externa.`;
+ window.NovaShrinkVideo={blob:winner.blob,name:filename};window.dispatchEvent(new Event('novashrink:ready'));
+ saveReport({app:'NovaShrink Lab',version:'0.6',created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight},threshold,note:'SSIM/PSNR calculados sobre 5 fotogramas a 256px con alineación temporal aproximada. No certifican equivalencia visual ni audio final.',results:results.map(r=>({codec:r.name,scale:r.scale,bytes:r.bytes||null,bitrateRequested:r.bitrate||null,duration:r.meta?.duration||null,ssim:r.score?.ssim||null,psnr:r.score?.psnr||null,verdict:r.verdict,error:r.error||null})),winner:filename});
+ visible('resultBox');progress(100,'Laboratorio completado');
+ }catch(e){failure(e.message||String(e));progress(0,'Laboratorio detenido');}
+ finally{working=false;$('startButton').disabled=!inputFile||!supported.length;$('cancelButton').disabled=true;source.pause();source.muted=true;source.controls=true;}
+}
+$('startButton').addEventListener('click',run);
+window.addEventListener('beforeunload',()=>{for(const url of [inputURL,resultURL,reportURL])if(url)URL.revokeObjectURL(url);});

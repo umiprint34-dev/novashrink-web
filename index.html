@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#08111f">
   <meta name="description" content="NovaShrink Web: comprime videos en tu navegador sin subirlos a servidores.">
-  <title>NovaShrink Web 0.4 — Compresión local de video</title>
+  <title>NovaShrink Lab 0.6 — Laboratorio de compresión</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -13,9 +13,9 @@
     <header class="topbar"><a class="brand" href="./" aria-label="NovaShrink Web inicio"><span class="brand-icon">◈</span><span>Nova<span class="brand-accent">Shrink</span> <small>WEB</small></span></a><span class="privacy"><span class="privacy-dot"></span> Procesamiento privado en tu navegador</span></header>
     <main>
       <section class="intro">
-        <div class="eyebrow">COMPRESOR DE VIDEO · SIN INSTALAR PROGRAMAS</div>
-        <h1>Videos más livianos.<br><span>Sin subirlos a ninguna nube.</span></h1>
-        <p>Elegí un archivo, ajustá la compresión y descargá el resultado. Todo se procesa en tu dispositivo.</p>
+        <div class="eyebrow">LABORATORIO DE COMPRESIÓN · SIN INSTALACIONES</div>
+        <h1>NovaShrink <span>Lab 0.6</span><br>Compará antes de descargar.</h1>
+        <p>Probá varias codificaciones, medí similitud visual y conservá el resultado más eficiente. Todo se procesa en tu dispositivo.</p>
       </section>
       <div class="workspace">
         <section class="panel main-panel" aria-labelledby="upload-title">
@@ -31,11 +31,20 @@
           </div>
           <video id="sourceVideo" playsinline preload="metadata" class="source-video hidden" aria-label="Vista previa del archivo original"></video>
           <div class="panel-heading options-heading"><span class="step">02</span><h2>Configuración</h2></div>
-          <div class="field"><label for="modeSelect">Compresión</label><select id="modeSelect"><option value="balanced">Equilibrada · recomendado</option><option value="small">Máxima reducción · menor calidad</option><option value="quality">Alta calidad · archivo mayor</option></select></div>
-          <p class="setting-note">La versión 0.4 conserva la resolución original para evitar cambios inesperados.</p>
+          <div class="field"><label for="modeSelect">Calidad objetivo del codificador</label><select id="modeSelect"><option value="balanced">Equilibrada · recomendado</option><option value="small">Máxima reducción · menor calidad</option><option value="quality">Alta calidad · archivo mayor</option></select></div>
+          <p class="setting-note">Mantiene la resolución original. El laboratorio realiza codificaciones completas en tiempo real: una prueba de 1 minuto con 3 candidatos puede tardar más de 3 minutos. No dispone de un códec neuronal ni puede prometer resultados superiores a AV1.</p>
           
           <p class="setting-note" id="codecNote">El formato de salida se elegirá según los códecs admitidos por tu navegador.</p>
-          <button id="startButton" class="primary-button" disabled type="button">Comprimir video <span>→</span></button>
+          <section class="lab-config" aria-labelledby="lab-title">
+            <div class="panel-heading"><span class="step">AI</span><h2 id="lab-title">Laboratorio inteligente</h2></div>
+            <label class="checkbox-line"><input id="labToggle" type="checkbox" checked> Probar varios candidatos y escoger el mejor</label>
+            <div class="field"><label for="qualityTarget">SSIM mínimo aproximado frente al original</label>
+              <select id="qualityTarget"><option value="0.90">0,90 · Experimental (pérdida visible posible)</option><option value="0.95" selected>0,95 · Equilibrado (recomendado)</option><option value="0.98">0,98 · Alta fidelidad (detalles finos)</option></select>
+            </div>
+            <p class="setting-note">Se comparan cinco fotogramas a 256 px, no el video completo. 0,90 no equivale a una pérdida visual del 10%. La calidad no puede garantizarse con una única métrica. El navegador decide qué códecs admite: AV1 y la compresión neuronal no están disponibles en esta edición.</p>
+            <p id="availableCodecs" class="setting-note"></p>
+          </section>
+          <button id="startButton" class="primary-button" disabled type="button">Iniciar laboratorio <span>→</span></button>
           <div id="statusBox" class="status-box hidden" aria-live="polite">
             <div class="status-head"><strong id="statusText">Preparando…</strong><span id="percentage">0%</span></div>
             <div class="progress-rail"><div id="progressBar" class="progress-bar"></div></div><p id="statusHint"></p>
@@ -44,23 +53,42 @@
           <div id="resultBox" class="result-box hidden" aria-live="polite">
             <div class="result-head">✓ Archivo generado</div>
             <div class="result-stats"><div><small>Original</small><strong id="originalSize">—</strong></div><div><small>Comprimido</small><strong id="compressedSize">—</strong></div><div><small>Variación</small><strong id="reduction">—</strong></div></div>
-            <p id="resultMessage"></p><a id="downloadLink" class="download-button" download>↓ Descargar video</a>
+            <p id="resultMessage"></p>
+            <div class="table-scroll"><table class="comparison"><thead><tr><th>Candidato</th><th>Tamaño</th><th>SSIM muestra</th><th>PSNR</th><th>Resultado</th></tr></thead><tbody id="benchmarkRows"></tbody></table></div>
+            <a id="downloadLink" class="download-button" download>↓ Descargar video elegido</a>
+            <button id="reportButton" class="secondary-button" type="button">↓ Descargar informe JSON</button>
           </div>
+          <section id="zstdPanel" class="zstd-panel hidden" aria-label="Segunda compresión con Zstandard">
+            <div class="panel-heading"><span class="step">03</span><h2>Segunda capa: Zstandard</h2></div>
+            <p class="setting-note">Primero descargá o conservá el video generado. Después probá ZSTD sobre ese mismo resultado, sin pérdida adicional de calidad.</p>
+            <div class="field"><label for="zstdLevel">Intensidad ZSTD</label><select id="zstdLevel"><option value="3">Rápida (3)</option><option value="9">Alta (9)</option><option value="15" selected>Muy alta (15)</option><option value="19">Extrema (19, lenta)</option><option value="22">Máxima (22, muy lenta y exigente)</option></select></div>
+            <button id="zstdCompress" class="secondary-button" type="button">Comprimir resultado con Zstandard</button>
+            <p class="setting-note" id="zstdStatus" aria-live="polite">ZSTD es opcional: el archivo WebM seguirá disponible.</p>
+            <div id="zstdResult" class="hidden"><p id="zstdStats"></p><a id="zstdDownload" class="download-button" download>↓ Descargar .webm.zst</a></div>
+          </section>
+          <section class="zstd-panel" aria-label="Recuperar archivos Zstandard">
+            <div class="panel-heading"><span class="step">04</span><h2>Recuperar un archivo .zst</h2></div>
+            <input type="file" id="zstdInput" accept=".zst,.webm.zst">
+            <button id="zstdRestore" type="button" class="secondary-button">Descomprimir Zstandard</button>
+            <p class="setting-note" id="zstdRestoreStatus" aria-live="polite">Recupera exactamente el WebM de la primera etapa.</p>
+            <a id="zstdRestoreDownload" class="download-button hidden" download>↓ Descargar archivo recuperado</a>
+          </section>
           <div id="errorBox" class="error-box hidden" role="alert"></div>
         </section>
         <aside class="side">
           <section class="panel guide"><div class="panel-heading"><span class="step">?</span><h2>Cómo funciona</h2></div>
             <div class="guide-step"><span>1</span><div><strong>Seleccioná</strong><p>Un video guardado en tu dispositivo.</p></div></div>
-            <div class="guide-step"><span>2</span><div><strong>Comprimí</strong><p>El navegador vuelve a codificar el video usando el mejor formato disponible entre VP9, VP8 o H.264.</p></div></div>
-            <div class="guide-step"><span>3</span><div><strong>Descargá</strong><p>Compará los tamaños y guardá el nuevo archivo.</p></div></div>
+            <div class="guide-step"><span>2</span><div><strong>Comprimí</strong><p>El laboratorio prueba configuraciones VP9, VP8 o H.264 disponibles y mide similitud visual aproximada.</p></div></div>
+            <div class="guide-step"><span>3</span><div><strong>Descargá</strong><p>Descargá el mejor candidato que cumpla el umbral de similitud.</p></div></div>
           </section>
           <section class="info-card"><span>🔒</span><div><strong>100% local</strong><p>El archivo no se envía a nuestros servidores. Podés incluso usar esta página sin conexión después de cargarla.</p></div></section>
-          <section class="disclaimer"><strong>Versión experimental 0.4</strong><p>La conversión tarda al menos lo mismo que la duración del video. Si el navegador no detecta audio o no puede verificar el archivo final, bloqueará la descarga. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción de hasta 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
+          <section class="disclaimer"><strong>Versión experimental 0.6</strong><p>Zstandard se carga de un proveedor externo solo al solicitarlo, por lo que la primera carga requiere Internet. La conversión tarda al menos lo mismo que la duración del video. Si el navegador no detecta audio o no puede verificar el archivo final, bloqueará la descarga. Puede consumir mucha batería y memoria; mantené la pestaña visible. El resultado no siempre será más pequeño y no supera necesariamente a AV1. La calidad no es idéntica píxel a píxel.</p><p><strong>Objetivo de investigación:</strong> motor neuronal con una reducción objetivo de 50% frente a AV1 a calidad equivalente. Todavía no implementado ni demostrado.</p></section>
         </aside>
       </div>
     </main>
-    <footer>NovaShrink Web · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
+    <footer>NovaShrink Lab 0.6 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
   </div>
   <script src="app.js" defer></script>
+  <script type="module" src="zstd.js"></script>
 </body>
 </html>
