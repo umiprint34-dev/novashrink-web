@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#08111f">
   <meta name="description" content="NovaShrink Web: comprime videos en tu navegador sin subirlos a servidores.">
-  <title>NovaShrink Lab 0.8.1 — Laboratorio de compresión</title>
+  <title>NovaShrink Lab 0.8.2 — Laboratorio de compresión</title>
   <link rel="stylesheet" href="styles.css?v=061">
 </head>
 <body>
@@ -20,11 +20,11 @@
       <div class="workspace">
         <section class="panel main-panel" aria-labelledby="upload-title">
           <div class="panel-heading"><span class="step">01</span><h2 id="upload-title">Tu video</h2></div>
-          <input type="file" id="fileInput" accept="video/*,.mkv,.mov,.mp4,.webm" hidden>
-          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Elegir un archivo de video">
+          <div class="dropzone" id="dropzone" aria-label="Área para soltar archivos de video">
             <div class="upload-icon">↥</div><h3>Arrastrá tu video aquí</h3><p>o elegí un archivo de tu computadora</p>
-            <button class="secondary-button" type="button" id="chooseButton">Seleccionar archivo</button>
-            <div class="supported">MP4 · MOV · WebM · otros formatos que acepte el navegador</div>
+            <label class="secondary-button native-file-button" for="fileInput" id="chooseButton">Seleccionar video</label>
+            <div class="supported">MP4 · MOV · WebM · formatos admitidos por tu navegador</div>
+            <div class="native-file-fallback"><label for="fileInput">Selector alternativo de archivos</label><input type="file" id="fileInput" accept="video/*,.mkv,.mov,.mp4,.webm,.avi" aria-label="Cargar video en NovaShrink"></div>
           </div>
           <div class="file-info hidden" id="fileInfo">
             <div class="file-badge">▶</div><div class="file-details"><strong id="fileName"></strong><span id="fileMeta"></span></div><button id="clearButton" type="button" class="subtle-button" aria-label="Quitar video">✕</button>
@@ -92,7 +92,7 @@
         </aside>
       </div>
     </main>
-    <footer>NovaShrink Lab 0.8.1 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
+    <footer>NovaShrink Lab 0.8.2 · Prototipo local, sin cuentas ni cargas a servidores · <span id="featureStatus">Comprobando compatibilidad…</span></footer>
   </div>
   <script type="module" src="app.js?v=08"></script>
   <script type="module" src="zstd.js?v=08"></script>

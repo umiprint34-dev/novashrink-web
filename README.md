@@ -1,14 +1,16 @@
-# NovaShrink Web 0.8.1 — corrección de modo inteligente
+# NovaShrink Web 0.8.2 — Corrección de carga de videos
 
-## Cambios
-- Modo inteligente: analiza hasta 3 clips y reintenta hasta **3 codificaciones completas** si la primera no alcanza el umbral o falla la auditoría.
-- Prueba de respaldo de mayor bitrate cuando los candidatos previos fallan.
-- Conserva auditoría de cantidad de fotogramas, duración, resolución y presencia de audio declarada.
-- Muestra la tabla de intentos aunque no haya un video aprobado y permite descargar un JSON de diagnóstico.
-- Mantiene Zstandard opcional (sin cambios en su motor).
+Versión basada en NovaShrink 0.8.1. Soluciona un punto frágil de la interfaz reemplazando la activación del selector por JavaScript por un `<label for="fileInput">` nativo. Además expone un control de archivos alternativo, visible en la zona de carga.
 
-## Publicación
-Subí todos los archivos de esta carpeta a la raíz de https://github.com/umiprint34-dev/novashrink-web y reemplazá los anteriores. Confirmá el commit y recargá GitHub Pages con Ctrl+F5.
+## Actualización en GitHub Pages
+Reemplazá los archivos del repositorio por los de este ZIP (`index.html`, `app.js`, `styles.css`, `frame-audit.js`, `zstd.js`, `.nojekyll`). Después recargá la página forzando la actualización con Ctrl+F5.
 
-## Advertencias
-No contiene códec neuronal ni codificación AV1 propia. El modo inteligente **no garantiza elegir el mínimo global**: termina al primer candidato completo que pasa las pruebas. MediaRecorder sigue siendo el codificador y puede descartar cuadros. SSIM se calcula por muestreo, no es una garantía perceptual. No se realizó una prueba de navegador de extremo a extremo en esta entrega.
+## Prueba
+1. Hacé clic en **Seleccionar video**; debe abrir el selector de Windows.
+2. Si no se abre, probá **Selector alternativo de archivos** dentro del mismo recuadro.
+3. Elegí un MP4. La página debería mostrar el nombre y los metadatos.
+4. Probá arrastrar el archivo como alternativa.
+
+Si aparece un mensaje de error después de seleccionar el archivo, se trata de la carga/decodificación, no del botón selector. Compartí el mensaje exacto.
+
+El motor de compresión, la auditoría y Zstandard se conservaron sin cambios funcionales. Revisión estática y validación de sintaxis; todavía requiere prueba real en Windows/Chrome.

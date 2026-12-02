@@ -1,6 +1,6 @@
 import {auditContainer} from './frame-audit.js';
 'use strict';
-// NovaShrink Lab 0.8.1 — browser-native codec laboratory, NOT a neural codec.
+// NovaShrink Lab 0.8.2 — browser-native codec laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 const source = $('sourceVideo');
 let inputFile=null,inputURL=null,resultURL=null,reportURL=null,working=false,aborted=false;
@@ -43,11 +43,20 @@ async function loadFile(f){if(!f||working)return;clearInput();inputFile=f;inputU
  if(typeof source.captureStream!=='function')throw Error('Este navegador no permite capturar video con audio. Usá Chrome/Edge en computadora.');
  $('startButton').disabled=!supported.length;
  }catch(e){failure(e.message);$('startButton').disabled=true;}}
-$('fileInput').addEventListener('change',e=>loadFile(e.target.files[0]));
-$('chooseButton').addEventListener('click',e=>{e.stopPropagation();$('fileInput').click();});
-$('dropzone').addEventListener('click',()=>$('fileInput').click());
-$('dropzone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fileInput').click();}});
-for(const kind of ['dragenter','dragover','dragleave','drop'])$('dropzone').addEventListener(kind,e=>{e.preventDefault();$('dropzone').classList.toggle('drag',kind==='dragenter'||kind==='dragover');if(kind==='drop')loadFile([...e.dataTransfer.files][0]);});
+// El selector funciona de manera nativa mediante <label for="fileInput">.
+// No utilizamos llamadas programáticas a input.click(), que pueden ser bloqueadas.
+$('fileInput').addEventListener('change',e=>{
+ const selected=e.currentTarget.files && e.currentTarget.files[0];
+ if(selected)loadFile(selected);
+});
+for(const kind of ['dragenter','dragover','dragleave','drop'])$('dropzone').addEventListener(kind,e=>{
+ e.preventDefault();
+ $('dropzone').classList.toggle('drag',kind==='dragenter'||kind==='dragover');
+ if(kind==='drop'){
+  const selected=e.dataTransfer?.files?.[0];
+  if(selected)loadFile(selected);
+ }
+});
 $('clearButton').addEventListener('click',clearInput);
 $('cancelButton').addEventListener('click',()=>{aborted=true;source.pause();$('cancelButton').disabled=true;progress(0,'Cancelando…');});
 function targetRate(scale=1){const pixels=source.videoWidth*source.videoHeight;const base={small:.048,balanced:.085,quality:.145}[$('modeSelect').value]||.085;
@@ -122,7 +131,7 @@ async function scoreAndRecord(candidate,index,total,results,clip=null){
 function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null};}
 function showAttempts(results){$('benchmarkRows').replaceChildren();results.forEach(addRow);visible('resultBox',true);}
 function writeAttemptReport(mode,threshold,results,pilots,winner=null){
- saveReport({app:'NovaShrink Lab',version:'0.8.1',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR sobre muestras de fotogramas: no demuestra equivalencia visual. El motor MediaRecorder puede perder cuadros. Cada resultado final requiere auditoría.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
+ saveReport({app:'NovaShrink Lab',version:'0.8.2',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR sobre muestras de fotogramas: no demuestra equivalencia visual. El motor MediaRecorder puede perder cuadros. Cada resultado final requiere auditoría.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
 }
 async function run(){
  if(working||!inputFile)return;
