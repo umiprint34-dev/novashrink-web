@@ -1,38 +1,35 @@
-# NovaShrink Web 0.9.0 — motor WebCodecs experimental
+# NovaShrink Web — 0.9.1 (experimental)
 
-## Instalación en GitHub Pages
+Aplicación web para comprimir videos **localmente** en Chrome/Edge con WebCodecs. Los videos no se envían a GitHub ni a servidores de procesamiento.
 
-Descomprimir y subir a la **raíz** de `umiprint34-dev/novashrink-web`:
-`index.html`, `styles.css`, `app.js`, `webcodecs-engine.js`, `webm-writer.js`, `zstd.js`.
-No subir el ZIP directamente. Confirmar la publicación y actualizar la página con Ctrl+F5.
+## Cambios respecto a 0.9.0
 
-## Qué cambia
+- Nueva ruta de MP4 H.264 (avc1) + AAC (mp4a) **no fragmentado**: lee las pistas por muestras utilizando `Blob.slice()`. No necesita reproducir el video a velocidad real para capturar cuadros.
+- Uso de `VideoDecoder` y `AudioDecoder` para decodificar secuencialmente, y `VideoEncoder` / `AudioEncoder` para VP9/VP8 + Opus.
+- Espera cuando la cola de decodificación o codificación alcanza un umbral; no se resuelve saturación elevando un límite de cola.
+- Re-muestreo lineal AAC PCM a 48 kHz de forma acotada, con paquetes de 20 ms para Opus. El método es experimental; puede alterar ligeramente el audio.
+- Auditoría del archivo MP4 original a partir del índice del contenedor, sin `file.arrayBuffer()` de todo el original.
+- Escritura de salida WebM en clusters individuales dentro de un Blob, en vez de concatenar todos los bytes del video en un único array; auditoría WebM por clusters.
+- Modo rápido automático al seleccionar videos de 15 minutos o más.
+- Se conservan el informe JSON, control de SSIM/PSNR muestral, validación de audio, cuadro y duración, Zstandard opcional, y motor de compatibilidad para videos cortos.
 
-- Motor **WebCodecs VideoEncoder + AudioEncoder** para archivos con video y audio en Chrome/Edge reciente.
-- Video con timestamps definidos desde el índice de fotograma y la duración original, **no** desde el reloj de MediaRecorder.
-- Audio extraído mediante Web Audio y codificado a Opus en bloques de 20 ms; WebM multiplexado localmente sin proveedores externos.
-- Auditoría antes de ofrecer la descarga: duración, resolución, número exacto de bloques de video y presencia de audio; SSIM/PSNR muestrales.
-- Registro JSON 0.9 con telemetría del motor.
-- El motor antiguo **MediaRecorder** permanece accesible en el selector «Compatibilidad».
-- Zstandard opcional, sin cambios en su mecanismo de descarga.
+## Compatibilidad
 
-## Límites importantes
+**Ruta progresiva:** MP4 H.264 (avc1/avc3) con pista AAC (mp4a) y tablas estándar `stts`, `stsz`, `stsc`, `stco`/`co64`, `stsd`, `ctts` y `stss`. Se requiere soporte de decodificación WebCodecs en el navegador. Algunos archivos MP4 fragmentados, edit lists complejas, pistas de audio múltiples, codecs HEVC/AV1, DRM y contenedores MOV pueden no funcionar. Para otros formatos se conserva el motor 0.9, pero está limitado a 250 MiB para impedir agotar memoria.
 
-**Esta versión es experimental, no constituye una solución de calidad validada para cualquier video.**
-La decodificación visual sigue dependiendo de `HTMLVideoElement.requestVideoFrameCallback` a velocidad de reproducción reducida. No hay demultiplexor MP4/VideoDecoder nativo: el navegador todavía podría no entregar todos los cuadros. Si se detecta más de 1 % de cuadros no observados, se rechaza la salida. La corrección de duración no implica calidad visual ni sincronía perfecta. Para una solución totalmente determinista en versiones futuras se necesitará extracción de muestras MP4/WebM y `VideoDecoder` o un motor de transcodificación completo.
+**Memoria:** la extracción y codificación no cargan toda la fuente en RAM, pero los paquetes VP9/Opus de salida se conservan hasta terminar la construcción del Blob. Esta versión **no ofrece escritura directa a disco ni garantía para todos los videos de 90 minutos**. Por ejemplo, si el resultado ocupa 500 MB, la memoria todavía puede ser importante.
 
-El audio se decodifica con `AudioContext.decodeAudioData` y requiere un formato de audio admitido y memoria suficiente para la pista completa. Archivos sin audio o cuyo audio no pueda decodificarse **se rechazan** para impedir entregas silenciosas.
+**Calidad:** el SSIM compara una muestra de fotogramas, no es equivalencia visual. Puede haber diferencias de percepción, cambio de calidad de audio, desfases en videos especiales y variaciones según hardware/navegador. El proyecto no demuestra superar AV1 a calidad equivalente.
 
-El códec de salida depende de lo disponible en Chrome (VP9 o VP8 con Opus). No hay codificador neuronal ni se promete superar AV1.
+## Instalar en GitHub Pages
+
+Descomprimir el ZIP y subir todos los archivos **sueltos** a la raíz de `umiprint34-dev/novashrink-web`, sin subir el ZIP. Confirmar el commit y recargar la página con Ctrl+F5. Para evitar la interfaz «Processing files», se puede usar GitHub Desktop. Son necesarios `mp4-demux.js`, `offline-engine.js` y `webm-audit.js` además de los archivos anteriores.
 
 ## Prueba recomendada
 
-1. Abrir una sola ventana en Chrome. Seleccionar video MP4 con audio.
-2. Motor «WebCodecs», modo «Rápido», bitrate «Equilibrada» y SSIM 0.95.
-3. Mantener la pestaña visible. La compresión puede durar más que el video.
-4. Si el resultado es rechazado, descargar `NovaShrink_Lab09_informe.json` y comprobar `telemetry`, `duration`, `videoFrames`, `audioTrack` y `ssim`.
-5. Verificar manualmente el audio y la imagen de los archivos aprobados.
+1. Probar primero un MP4 H.264/AAC corto y comprobar que la salida WebM reproduce audio/video.
+2. Luego un MP4 de 10 minutos con modo **Rápido**, sin Zstandard.
+3. Luego probar 60–90 minutos en 1080p, con la pestaña abierta y alimentación conectada.
+4. Descargar JSON para revisar `engine`, `encodedFrames`, `peakVideoQueue`, `videoFlushes` y `audioDuration`. Comparar duración y audio reproduciendo el archivo completo.
 
-## Privacidad
-
-La codificación se procesa en la propia computadora. La segunda capa Zstandard puede requerir descargar bibliotecas externas al activarla; no se suben los videos al proveedor.
+**Estado de validación:** comprobadas sintaxis JS, extracción de tablas H.264/AAC en dos MP4 reales (uno de 58,65 s), multiplexor WebM y auditoría de clusters con FFprobe para la estructura del contenedor. No se pudo ejecutar una prueba funcional WebCodecs completa con Chrome por restricciones de navegación del entorno. Esta versión es experimental; conservar 0.9.0 como respaldo.

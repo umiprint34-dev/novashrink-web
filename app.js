@@ -1,4 +1,6 @@
 import {checkWebCodecs,compressWebCodecs} from './webcodecs-engine.js';
+import {probeMp4Offline,compressMp4Offline} from './offline-engine.js';
+import {auditWebmProgressive} from './webm-audit.js';
 // Auditoria integrada para evitar fallos al importar un segundo modulo.
 // NovaShrink 0.7 — static container frame audit (no external dependencies).
 // Counts encoded samples/blocks; does not certify visual equivalence or actual rendering.
@@ -24,7 +26,7 @@ function webmInfo(d){let count=0,hasVideo=false,hasAudio=false,videoTrack=1;cons
 async function auditContainer(blob){const bytes=new Uint8Array(await blob.arrayBuffer());const mp4=mp4Info(bytes);if(mp4?.videoFrames!=null)return mp4;return webmInfo(bytes)||{format:'unknown',videoFrames:null,audioPresent:null};}
 
 'use strict';
-// NovaShrink Lab 0.9 — controlled-timestamp WebCodecs laboratory, NOT a neural codec.
+// NovaShrink Lab 0.9.1 — controlled-timestamp WebCodecs laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 window.__novaAppBooted = true;
 window.dispatchEvent(new Event('novashrink:booted'));
@@ -97,11 +99,15 @@ async function loadFile(f){
    $('fileMeta').textContent=`${fmt(f.size)} · ${source.duration.toFixed(2)} s · ${source.videoWidth}×${source.videoHeight}`;
    // Container audit must not permanently block file selection; report failure explicitly.
    try{
-     sourceAudit=await auditContainer(f);
+     if(/\.mp4$/i.test(f.name)||/mp4/i.test(f.type)){
+      try{const mp4=await probeMp4Offline(f);sourceAudit={format:'mp4',videoFrames:mp4.video.sizes.length,audioPresent:true};}
+      catch(_){if(f.size>250*1024*1024)throw Error('MP4 grande sin índice H.264/AAC compatible con lectura progresiva.');sourceAudit=await auditContainer(f);}
+     }else{if(f.size>250*1024*1024)throw Error('Para archivos mayores de 250 MiB se requiere MP4 H.264/AAC compatible con lectura progresiva.');sourceAudit=await auditContainer(f);}
      if(token!==loadSequence)return;
      $('fileMeta').textContent+= sourceAudit.videoFrames!=null?` · ${sourceAudit.videoFrames} cuadros`:' · conteo no disponible';
    }catch(err){if(token!==loadSequence)return;sourceAudit=null;throw Error('No se pudo auditar el archivo: '+(err.message||String(err)));}
    if(!sourceAudit?.videoFrames)throw Error('El archivo no permite contar fotogramas; no se puede garantizar la integridad.');
+   if(source.duration>=900 && $('engineSelect').value==='webcodecs'){$('workflowMode').value='fast';updateWorkflow();}
    $('startButton').disabled=false;
    $('fileMeta').textContent+=' · listo para comprimir';
  }catch(err){if(token!==loadSequence)return;failure('No se pudo cargar el video: '+(err.message||String(err)));$('startButton').disabled=true;}
@@ -225,9 +231,24 @@ async function encodeControlled(candidate,index,total){
  const selected={...candidate,key:codecProbe.codec.startsWith('vp8')?'vp8':'vp9',name:(codecProbe.codec.startsWith('vp8')?'VP8':'VP9')+' + Opus · WebCodecs',extension:'webm'};
  // The browser cannot produce samples in offline order without an MP4 demuxer;
  // live source decoding is timestamped explicitly and missing frames are audited.
- const r=await compressWebCodecs({file:inputFile,video:source,width:source.videoWidth,height:source.videoHeight,duration:source.duration,expectedFrames:sourceAudit.videoFrames,bitrate:targetRate(candidate.scale),playbackRate:($('workflowMode').value==='deep'?.5:.75),codec:codecProbe.codec,webmCodec:codecProbe.webmCodec,signal:cancelController.signal,onProgress:(pct,label,detail)=>progress(Math.min(89,pct),label,detail)});
+ let r,offlineReason=null;
+ if(/\.mp4$/i.test(inputFile.name)||/mp4/i.test(inputFile.type)){
+  try{
+   const demux=await probeMp4Offline(inputFile);
+   r=await compressMp4Offline({file:inputFile,width:source.videoWidth,height:source.videoHeight,duration:source.duration,expectedFrames:sourceAudit.videoFrames,bitrate:targetRate(candidate.scale),codec:codecProbe.codec,webmCodec:codecProbe.webmCodec,mp4:demux,signal:cancelController.signal,onProgress:(pct,label,detail)=>progress(Math.min(89,pct),label,detail)});
+  }catch(err){
+   // Do not hide decoding, memory or encoder errors by silently using another engine.
+   if(!String(err?.message||err).includes('admite')&&!String(err?.message||err).includes('compatible')&&!String(err?.message||err).includes('MP4:')&&!String(err?.message||err).includes('No se encontró'))throw err;
+   offlineReason=String(err?.message||err);
+  }
+ }
+ if(!r){
+  if(inputFile.size>250*1024*1024)throw Error('Este MP4 no es compatible con la ruta progresiva de NovaShrink 0.9.1 ('+(offlineReason||'formato no compatible')+'). Para proteger la memoria, no se usa la ruta anterior con archivos mayores de 250 MiB. Convertí a MP4 H.264/AAC estándar o usá un compresor local.');
+  r=await compressWebCodecs({file:inputFile,video:source,width:source.videoWidth,height:source.videoHeight,duration:source.duration,expectedFrames:sourceAudit.videoFrames,bitrate:targetRate(candidate.scale),playbackRate:($('workflowMode').value==='deep'?.5:.75),codec:codecProbe.codec,webmCodec:codecProbe.webmCodec,signal:cancelController.signal,onProgress:(pct,label,detail)=>progress(Math.min(89,pct),label,detail)});
+  r.telemetry={...r.telemetry,fallbackReason:offlineReason};
+ }
  const meta=await inspect(r.blob,source.duration);
- const audit=await auditContainer(r.blob);
+ const audit=await auditWebmProgressive(r.blob);
  const original=sourceAudit.videoFrames,output=audit.videoFrames;
  if(!Number.isFinite(output)||output!==original)throw Error(`Fotogramas no coinciden: original ${original}, resultado ${output}.`);
  if(audit.audioPresent!==true)throw Error('No se pudo confirmar pista de audio en WebM.');
@@ -248,7 +269,7 @@ async function qualityMeasure(blob,clip=null){const a=await decodedVideo(inputFi
  }finally{for(const {v,url} of [a,b]){v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}}
 }
 function addRow(r){const tr=document.createElement('tr');const cells=[r.name+(r.label?' · '+r.label:''),r.bytes?fmt(r.bytes):'—',r.score?`${r.score.ssim.toFixed(4)}`:'—',r.score?`${r.score.psnr.toFixed(1)} dB`:'—',r.audit?.videoFrames??'—',r.verdict||'—'];for(const val of cells){const td=document.createElement('td');td.textContent=val;tr.appendChild(td);}if(r.verdict==='Seleccionado')tr.className='winning';else if(r.verdict?.startsWith('Rechazado'))tr.className='rejected';$('benchmarkRows').appendChild(tr);}
-function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab09_informe.json';a.click();};}
+function saveReport(data){if(reportURL)URL.revokeObjectURL(reportURL);reportURL=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));$('reportButton').onclick=()=>{const a=document.createElement('a');a.href=reportURL;a.download='NovaShrink_Lab091_informe.json';a.click();};}
 async function scoreAndRecord(candidate,index,total,results,clip=null){
  try{const r= $('engineSelect').value==='webcodecs' ? await encodeControlled(candidate,index,total) : await encode(candidate,index,total,clip);progress(87+(index/total)*12,'Midiendo similitud…');r.score=await qualityMeasure(r.blob,clip);r.verdict=r.score.ssim>=Number($('qualityTarget').value)?'Cumple umbral muestral':'Rechazado: similitud insuficiente';results.push(r);return r;}
  catch(e){if(aborted)throw e;results.push({...candidate,error:String(e.message||e),verdict:'Rechazado: error'});return null;}
@@ -256,7 +277,7 @@ async function scoreAndRecord(candidate,index,total,results,clip=null){
 function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null,telemetry:r.telemetry??null};}
 function showAttempts(results){$('benchmarkRows').replaceChildren();results.forEach(addRow);visible('resultBox',true);}
 function writeAttemptReport(mode,threshold,results,pilots,winner=null){
- saveReport({app:'NovaShrink Lab',version:'0.9.0',engine:$('engineSelect').value,mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR son muestrales, no equivalen a una garantía de similitud. WebCodecs escribe tiempos explícitos, pero la captura de cuadros aún depende del renderizado del navegador. Si faltan más de 1% de cuadros se rechaza el archivo.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
+ saveReport({app:'NovaShrink Lab',version:'0.9.1',engine:$('engineSelect').value,mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR son muestrales. Los MP4 H.264/AAC compatibles se procesan por muestras con VideoDecoder y AudioDecoder, sin reproducción en tiempo real. Otros formatos emplean el motor 0.9 con límites de memoria.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
 }
 async function run(){
  if(working||!inputFile)return;
@@ -327,7 +348,7 @@ async function run(){
   winner=valid[0];
   if(!winner)throw Error(`Ningún resultado superó la auditoría y SSIM ${threshold.toFixed(2)}. Revisá la tabla de intentos y el JSON; el archivo original no se modifica.`);
   winner.verdict='Seleccionado';
-  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_09_${winner.key}.${winner.extension}`;
+  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_091_${winner.key}.${winner.extension}`;
   $('downloadLink').href=resultURL;$('downloadLink').download=filename;
   $('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
   const saving=(1-winner.bytes/inputFile.size)*100;$('reduction').textContent=`${saving>=0?'-':'+'}${Math.abs(saving).toFixed(1)}%`;

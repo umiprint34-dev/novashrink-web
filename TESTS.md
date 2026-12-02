@@ -1,15 +1,13 @@
-# Lista de pruebas (0.9.0)
+# NovaShrink 0.9.1 — Lista de pruebas pendientes
 
-## Comprobaciones automatizadas realizadas
-- Sintaxis de módulos JS mediante `node --check`.
-- Referencias a elementos de la interfaz y archivos publicados.
-- Estructura del archivo ZIP.
+- [x] Sintaxis de todos los módulos JS.
+- [x] MP4 H.264/AAC: extraer conteos, offsets y descripciones de códec sin leer el archivo completo (probar 75 fotogramas y 1466 fotogramas).
+- [x] Multiplexor WebM: crear segmento de tamaño desconocido, pista VP9 y pista Opus reconocibles por FFprobe; bloques reconocidos por auditoría.
+- [ ] Probar `VideoDecoder` + `AudioDecoder` + `VideoEncoder` + `AudioEncoder` con Chrome real y archivo H.264/AAC. El navegador de pruebas en este entorno no pudo acceder a una página local.
+- [ ] Probar audio mono, estéreo 44,1 kHz y 48 kHz.
+- [ ] Comprobar duración/audio en 10, 30, 60 y 90 minutos.
+- [ ] Verificar RAM pico, CPU y duración de procesamiento con 1080p 30 FPS en diferentes equipos.
+- [ ] Comprobar visualmente videos con B-frames, VFR y edit lists antes de declarar compatibilidad.
+- [ ] Verificar exportación completa, ZSTD opcional y cancelación con cada duración.
 
-## Pendientes en Chrome/Edge del usuario
-- MP4 H.264/AAC de 58.65 s, 1080x1080 y 1466 cuadros.
-- MP4 3 s, 24 FPS con audio mono.
-- WebM VP9/Opus, video sin audio (rechazo esperado), cancelación, nueva carga.
-- Control con ffprobe: duración, pista de audio, recuento real de fotogramas.
-- Escucha del audio para descartar desfases.
-
-**No declarar como validada una compresión sin hacer estas pruebas.** El entorno de Chromium de autoría impide navegar a servidores locales y `file://`, por lo que la prueba de extremo a extremo no pudo ejecutarse aquí.
+No presentar los puntos pendientes como resultados confirmados.
