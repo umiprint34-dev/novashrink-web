@@ -1,6 +1,6 @@
 import {auditContainer} from './frame-audit.js';
 'use strict';
-// NovaShrink Lab 0.8 — browser-native codec laboratory, NOT a neural codec.
+// NovaShrink Lab 0.8.1 — browser-native codec laboratory, NOT a neural codec.
 const $ = id => document.getElementById(id);
 const source = $('sourceVideo');
 let inputFile=null,inputURL=null,resultURL=null,reportURL=null,working=false,aborted=false;
@@ -23,7 +23,7 @@ const selectedCodecs=()=>{
  const extras=supported.filter(c=>c.key!=='webm'&&c.key!==main.key).slice(0,2);
  return [{...main,scale:.58,label:'Bajo bitrate'}, {...main,scale:.78,label:'Bitrate moderado'}, {...main,scale:1,label:'Calidad base'},...extras.map(c=>({...c,scale:.80,label:'Otro códec'}))].slice(0,5);
 };
-function updateWorkflow(){const mode=$('workflowMode').value;const notes={fast:'Una codificación completa con el códec predeterminado; sin búsqueda de otros candidatos.',smart:'Hasta tres pruebas cortas; después una codificación completa y auditoría de calidad y fotogramas.',deep:'Se codifican varios archivos completos y se elige el menor que cumpla el umbral.'};$('workflowNote').textContent=notes[mode];}
+function updateWorkflow(){const mode=$('workflowMode').value;const notes={fast:'Una codificación completa con el códec predeterminado; sin búsqueda de otros candidatos.',smart:'Pruebas cortas y hasta tres codificaciones completas con reintentos; auditoría de calidad, audio y cuadros.',deep:'Se codifican varios archivos completos y se elige el menor que cumpla el umbral.'};$('workflowNote').textContent=notes[mode];}
 $('workflowMode').addEventListener('change',updateWorkflow);updateWorkflow();
 $('featureStatus').textContent=supported.length?supported.map(c=>c.name).join(' · '):'Sin codificador compatible';
 $('availableCodecs').textContent=supported.length?'Códecs disponibles: '+supported.map(c=>c.name).join(', '):'Necesitás Chrome o Edge en computadora con MediaRecorder.';
@@ -119,46 +119,82 @@ async function scoreAndRecord(candidate,index,total,results,clip=null){
  try{const r=await encode(candidate,index,total,clip);progress(87+(index/total)*12,'Midiendo similitud…');r.score=await qualityMeasure(r.blob,clip);r.verdict=r.score.ssim>=Number($('qualityTarget').value)?'Cumple umbral muestral':'Rechazado: similitud insuficiente';results.push(r);return r;}
  catch(e){if(aborted)throw e;results.push({...candidate,error:String(e.message||e),verdict:'Rechazado: error'});return null;}
 }
+function reportEntry(r){return {codec:r.name,scale:r.scale,bytes:r.bytes??null,bitrateRequested:r.bitrate??null,duration:r.meta?.duration??null,videoFrames:r.audit?.videoFrames??null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error??null};}
+function showAttempts(results){$('benchmarkRows').replaceChildren();results.forEach(addRow);visible('resultBox',true);}
+function writeAttemptReport(mode,threshold,results,pilots,winner=null){
+ saveReport({app:'NovaShrink Lab',version:'0.8.1',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'SSIM/PSNR sobre muestras de fotogramas: no demuestra equivalencia visual. El motor MediaRecorder puede perder cuadros. Cada resultado final requiere auditoría.',pilots:pilots.map(reportEntry),results:results.map(reportEntry),winner});
+}
 async function run(){
- if(working||!inputFile)return;working=true;aborted=false;$('startButton').disabled=true;clearOutput();visible('errorBox',false);visible('statusBox');$('cancelButton').disabled=false;$('benchmarkRows').replaceChildren();
+ if(working||!inputFile)return;
+ working=true;aborted=false;$('startButton').disabled=true;clearOutput();visible('errorBox',false);visible('statusBox');$('cancelButton').disabled=false;$('benchmarkRows').replaceChildren();
  const mode=$('workflowMode').value,threshold=Number($('qualityTarget').value),results=[],pilots=[];let winner=null;
  try{
   const available=selectedCodecs();if(!available.length)throw Error('No hay codificadores compatibles.');
   if(mode==='fast'){
-    const picked={...principal(),scale:($('modeSelect').value==='small'?.62:1),label:'Modo rápido'};
-    await scoreAndRecord(picked,0,1,results);
+   const picked={...principal(),scale:($('modeSelect').value==='small'?.62:1),label:'Modo rápido'};
+   await scoreAndRecord(picked,0,1,results);
   }else if(mode==='smart'){
-    // Muestras breves: una zona intermedia del video. NO reemplazan la auditoría final.
-    const seconds=Math.min(7,Math.max(2.5,source.duration*.16));
-    const clip={start:Math.max(0,Math.min(source.duration-seconds-.3,source.duration*.36)),length:seconds};
-    const testList=available.slice(0,3);
-    for(let i=0;i<testList.length;i++){
-      if(aborted)throw Error('Proceso cancelado');await scoreAndRecord(testList[i],i,testList.length,pilots,clip);
-    }
-    const viable=pilots.filter(r=>r.blob&&r.score?.ssim>=threshold).sort((a,b)=>a.bytes-b.bytes);
-    const fallback=pilots.filter(r=>r.blob).sort((a,b)=>(b.score?.ssim??0)-(a.score?.ssim??0));
-    const chosen=viable[0]||fallback[0];
-    if(!chosen)throw Error('Fallaron las pruebas breves. Probá el modo rápido o exhaustivo.');
-    const candidate={key:chosen.key,name:chosen.name,mime:chosen.mime,extension:chosen.extension,scale:chosen.scale,label:'Seleccionado por muestra'};
-    const final=await scoreAndRecord(candidate,0,1,results);
-    if(final&&final.score.ssim<threshold)throw Error('La muestra previa parecía adecuada, pero el video completo no alcanzó el umbral. Probá el modo exhaustivo o subí el perfil de bitrate.');
+   const seconds=Math.min(7,Math.max(2.5,source.duration*.16));
+   const clip={start:Math.max(0,Math.min(source.duration-seconds-.3,source.duration*.36)),length:seconds};
+   const previewCandidates=available.slice(0,3);
+   for(let i=0;i<previewCandidates.length;i++){
+    if(aborted)throw Error('Proceso cancelado');
+    await scoreAndRecord(previewCandidates[i],i,previewCandidates.length,pilots,clip);
+   }
+   // Sort all viable previews by size; if none passes, favor the highest measured SSIM.
+   // No short pilot alone is sufficient for final acceptance.
+   const ordered=pilots.filter(r=>r.blob&&r.score).sort((a,b)=>{
+    const passA=a.score.ssim>=threshold,passB=b.score.ssim>=threshold;
+    if(passA!==passB)return passA?-1:1;
+    return passA ? a.bytes-b.bytes : b.score.ssim-a.score.ssim;
+   });
+   const attempts=[];
+   for(const c of ordered){
+    if(attempts.length>=3)break;
+    const signature=c.key+':'+c.scale;
+    if(attempts.some(x=>x.key+':'+x.scale===signature))continue;
+    attempts.push({key:c.key,name:c.name,mime:c.mime,extension:c.extension,scale:c.scale,label:'Validación completa'});
+   }
+   // Add a fidelity-first fallback even when the previews were not usable.
+   // Keep maximum three full attempts to avoid unbounded processing time.
+   for(const c of [{...principal(),scale:1.35,label:'Reintento de calidad'},...available.filter(c=>c.scale>=.78)]){
+    if(attempts.length>=3)break;
+    if(!attempts.some(x=>x.key===c.key&&x.scale===c.scale))attempts.push(c);
+   }
+   if(!attempts.length)throw Error('No hay candidatos para la codificación completa. Revisá los errores de las pruebas.');
+   for(let i=0;i<attempts.length;i++){
+    if(aborted)throw Error('Proceso cancelado');
+    const candidate=attempts[i];
+    const r=await scoreAndRecord(candidate,i,attempts.length,results);
+    // Stop at first valid output: short pilots prioritize smaller size, but do not guarantee global minimum.
+    if(r?.blob && r.score?.ssim>=threshold){break;}
+   }
   }else{
-    for(let i=0;i<available.length;i++){if(aborted)throw Error('Proceso cancelado');await scoreAndRecord(available[i],i,available.length,results);}
+   for(let i=0;i<available.length;i++){
+    if(aborted)throw Error('Proceso cancelado');await scoreAndRecord(available[i],i,available.length,results);
+   }
   }
   const valid=results.filter(r=>r.blob&&r.score?.ssim>=threshold).sort((a,b)=>a.bytes-b.bytes);
   winner=valid[0];
-  if(!winner){results.forEach(addRow);throw Error(`No hay una salida que pase la auditoría y SSIM ${threshold.toFixed(2)}. Probá modo exhaustivo o alta fidelidad.`);}
-  winner.verdict='Seleccionado';results.forEach(addRow);
-  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_08_${winner.key}.${winner.extension}`;
-  $('downloadLink').href=resultURL;$('downloadLink').download=filename;$('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
+  if(!winner)throw Error(`Ningún resultado superó la auditoría y SSIM ${threshold.toFixed(2)}. Revisá la tabla de intentos y el JSON; el archivo original no se modifica.`);
+  winner.verdict='Seleccionado';
+  resultURL=URL.createObjectURL(winner.blob);const filename=inputFile.name.replace(/\.[^.]+$/,'')+`_NovaShrink_081_${winner.key}.${winner.extension}`;
+  $('downloadLink').href=resultURL;$('downloadLink').download=filename;
+  $('originalSize').textContent=fmt(inputFile.size);$('compressedSize').textContent=fmt(winner.bytes);
   const saving=(1-winner.bytes/inputFile.size)*100;$('reduction').textContent=`${saving>=0?'-':'+'}${Math.abs(saving).toFixed(1)}%`;
-  $('resultMessage').textContent=`Modo ${mode}. ${winner.name}, duración ${winner.meta.duration.toFixed(2)} s, cuadros ${winner.audit.videoFrames}/${sourceAudit.videoFrames}, pista de audio ${winner.audit.audioPresent===true?'detectada':'no verificable'}. SSIM muestral ${winner.score.ssim.toFixed(4)} / ${threshold.toFixed(2)}. ${saving>=0?'Ahorro':'Aumento'} ${Math.abs(saving).toFixed(1)}%. No es una certificación de fidelidad perceptual o sincronía.`;
+  $('resultMessage').textContent=`Modo ${mode}. ${winner.name}; duración ${winner.meta.duration.toFixed(2)} s; cuadros ${winner.audit.videoFrames}/${sourceAudit.videoFrames}; audio ${winner.audit.audioPresent===true?'detectado':'no verificable'}. SSIM muestral ${winner.score.ssim.toFixed(4)} / ${threshold.toFixed(2)}. ${saving>=0?'Ahorro':'Aumento'} ${Math.abs(saving).toFixed(1)}%. La similitud perceptual y la sincronía requieren revisión adicional.`;
   window.NovaShrinkVideo={blob:winner.blob,name:filename};window.dispatchEvent(new Event('novashrink:ready'));
-  const entry=r=>({codec:r.name,scale:r.scale,bytes:r.bytes||null,bitrateRequested:r.bitrate||null,duration:r.meta?.duration||null,videoFrames:r.audit?.videoFrames||null,audioTrack:r.audit?.audioPresent??null,ssim:r.score?.ssim??null,psnr:r.score?.psnr??null,verdict:r.verdict,error:r.error||null});
-  saveReport({app:'NovaShrink Lab',version:'0.8',mode,created:new Date().toISOString(),original:{name:inputFile.name,bytes:inputFile.size,duration:source.duration,width:source.videoWidth,height:source.videoHeight,videoFrames:sourceAudit?.videoFrames},threshold,note:'Comparación muestral con seek; 14 cuadros del resultado final a 384px (6 en los pilotos). La selección no prueba equivalencia a AV1 ni ausencia de artefactos en cuadros no muestreados.',pilots:pilots.map(entry),results:results.map(entry),winner:filename});
-  visible('resultBox');progress(100,'Compresión completada');
+  progress(100,'Compresión completada');
  }catch(e){failure(e.message||String(e));progress(0,'Laboratorio detenido');}
- finally{working=false;$('startButton').disabled=!inputFile||!supported.length;$('cancelButton').disabled=true;source.pause();source.muted=true;source.controls=true;}
+ finally{
+  // Leave complete diagnostics visible even if no candidate met the threshold.
+  if(inputFile){showAttempts(results);writeAttemptReport(mode,threshold,results,pilots,winner?$('downloadLink').download:null);}
+  if(!winner){$('resultHeading').textContent='Auditoría: ningún candidato aprobado';$('resultMessage').textContent='No se generó un archivo aprobado. Consultá los intentos y descargá el informe JSON.';visible('downloadLink',false);}
+  else $('resultHeading').textContent='✓ Archivo generado';
+  else visible('downloadLink',true);
+  working=false;$('startButton').disabled=!inputFile||!supported.length;$('cancelButton').disabled=true;
+  source.pause();source.muted=true;source.controls=true;
+ }
 }
 $('startButton').addEventListener('click',run);
 window.addEventListener('beforeunload',()=>{for(const url of [inputURL,resultURL,reportURL])if(url)URL.revokeObjectURL(url);});
